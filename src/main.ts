@@ -21,7 +21,7 @@ import { DEFAULT_APPEARANCE_V2, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS, OPTIO
   applyPreset, randomAppearanceV2, resolveCompatibility, availableOptions, labelFor, colorHex,
   type CharacterAppearanceV2, type LayerCategory } from './player/characterCreator/characterPack.ts';
 import { LayeredCharacterRenderer, appearanceKey } from './player/characterCreator/layeredRenderer.ts';
-import { drawPixelCharacterFramed, pixelCharacterThumb }
+import { drawPixelCharacterFramed, pixelCharacterThumb, paintHeadLayers, paintTopDetail }
   from './player/characterCreator/pixelCharacter.ts';
 import { loadAppearance, migrateLegacyAppearance } from './player/characterCreator/migration.ts';
 import { VILLAGERS } from './data/villagers.ts';
@@ -1882,7 +1882,11 @@ const plJacket    = () => (S.appearance && S.appearance.jacket)   || '';
 const plShoes     = () => (S.appearance && S.appearance.shoes)    || '#2a2a32';
 const plAccessory = () => (S.appearance && S.appearance.accessory)|| 'none';
 const plScarfColor= () => (S.appearance && S.appearance.scarfColor)|| '#c04040';
-const plOpts      = () => ({ hairStyle:plHairStyle(), eyeColor:plEyeColor(), facialHair:plFacialHair(), jacket:plJacket(), shoes:plShoes(), accessory:plAccessory(), scarfColor:plScarfColor() });
+// `v2` is what makes the world sprite wear what the creator showed: drawPerson uses the
+// shared shape tables when it is present, and its own legacy vocabulary when it is not.
+// Only the player has one, so every NPC is untouched.
+const plOpts      = () => ({ hairStyle:plHairStyle(), eyeColor:plEyeColor(), facialHair:plFacialHair(), jacket:plJacket(), shoes:plShoes(), accessory:plAccessory(), scarfColor:plScarfColor(),
+  v2: (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : undefined });
 
 // E: after dark Frost is home at the lodge — warm and helpful rather than patrolling.
 const FROST_NIGHT_LINES = [
@@ -3880,6 +3884,20 @@ function drawPerson(ctx, x, y, hair, shirt, t, moving, facing, tool, dir, skin, 
   ctx.fillStyle=skin; ctx.fillRect(-5,-16,10,10);
   // scarf at neck
   if (_acc==='scarf'){ ctx.fillStyle=_scf; ctx.fillRect(-6,-7,12,3); }
+  // The PLAYER carries a full v2 appearance, so their hair, beard, hat and garment markings
+  // come from the creator's own shape tables — otherwise the world showed the old 8/3/3
+  // vocabulary and a player who chose box braids and a bucket hat got neither. NPCs have no
+  // v2 appearance and fall through to the original drawing below, unchanged.
+  const _v2 = opts.v2 as CharacterAppearanceV2 | undefined;
+  if (_v2){
+    paintTopDetail(ctx, _v2, dir);
+    if (dir!=="up"){
+      ctx.fillStyle=_eye;                                  // eyes, before the hair covers the brow
+      if (dir==="down"){ ctx.fillRect(-3,-11,2,2); ctx.fillRect(2,-11,2,2); ctx.fillStyle="#c96f4a"; ctx.fillRect(-1,-8,3,1); }
+      else { ctx.fillRect(facing>=0?0:-2,-11,2,2); ctx.fillRect(facing>=0?3:-5,-11,2,2); }
+    }
+    paintHeadLayers(ctx, _v2, dir);
+  } else {
   // hair
   ctx.fillStyle=hair;
   if (dir==="up"){
@@ -3949,8 +3967,10 @@ function drawPerson(ctx, x, y, hair, shirt, t, moving, facing, tool, dir, skin, 
       else if (_fh==='full'){ if(dir==='down'){ ctx.fillRect(-4,-9,9,5); ctx.fillRect(-3,-6,8,2); } else ctx.fillRect(facing>=0?0:-4,-9,4,5); }
     }
   }
-  // hat (optional)
-  if (hat && hat !== 'none'){
+  }
+  // hat (optional) — only for characters without a v2 appearance; paintHeadLayers has
+  // already drawn the player's own headwear from the shared table.
+  if (!_v2 && hat && hat !== 'none'){
     ctx.fillStyle = hatColor || '#2a1a0a';
     if (hat === 'flat_cap'){
       ctx.fillRect(-8,-20,16,3); ctx.fillRect(-5,-23,10,4);

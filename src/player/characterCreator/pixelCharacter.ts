@@ -383,6 +383,48 @@ export function drawPixelCharacter(
   ctx.restore();
 }
 
+/**
+ * Paint just the head decoration — facial, hair, accessory, headwear — into an existing
+ * transform, for a caller that owns the body.
+ *
+ * This is the seam that lets the WORLD sprite share the creator's vocabulary. `drawPerson`
+ * owns the limbs, the tools and every activity animation (mining swing, fishing, foraging),
+ * and none of that should be duplicated; but its own hair/beard/hat vocabulary is the old
+ * 8/3/3, so a player who picked box braids and a bucket hat got neither. Colours already
+ * agreed — `_ccSyncLegacy` syncs those — so shapes were the whole mismatch.
+ *
+ * Facing away hides the face, matching drawPerson's own rule for the `up` direction.
+ */
+export function paintHeadLayers(
+  ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2, dir: string,
+): void {
+  const c = palette(appearance);
+  const facingAway = dir === 'up';
+  if (!facingAway && appearance.facial && FACIAL_SHAPES[appearance.facial]) {
+    paint(ctx, FACIAL_SHAPES[appearance.facial], c);
+  }
+  const hidden = appearance.headwear ? HIDES_HAIR.has(appearance.headwear) : false;
+  if (!hidden && HAIR_SHAPES[appearance.hair]) paint(ctx, HAIR_SHAPES[appearance.hair], c);
+  if (!facingAway && appearance.accessory && ACCESSORY_SHAPES[appearance.accessory]) {
+    paint(ctx, ACCESSORY_SHAPES[appearance.accessory], c);
+  }
+  if (appearance.headwear && HEADWEAR_SHAPES[appearance.headwear]) {
+    paint(ctx, HEADWEAR_SHAPES[appearance.headwear], c);
+  }
+}
+
+/**
+ * Paint the garment markings that tell one top from another — collar, placket, hood — over
+ * a torso the caller has already filled. Skipped when facing away, where they read as noise.
+ */
+export function paintTopDetail(
+  ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2, dir: string,
+): void {
+  if (dir === 'up') return;
+  const top = TOP_SHAPES[appearance.top];
+  if (top?.detail) paint(ctx, top.detail, palette(appearance));
+}
+
 /** Local-unit bounds of the whole character, used to frame previews and thumbnails. */
 export const PIXEL_BOUNDS = { top: -25, bottom: 11, halfWidth: 13 };
 export const PIXEL_HEAD = { top: -25, bottom: -4 };
