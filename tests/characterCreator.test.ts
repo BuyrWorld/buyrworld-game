@@ -13,6 +13,7 @@ import {
 } from '../src/player/characterCreator/characterPack.ts';
 import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
 import { appearanceKey } from '../src/player/characterCreator/layeredRenderer.ts';
+import { drawPixelCharacter, missingShapes } from '../src/player/characterCreator/pixelCharacter.ts';
 import manifest from '../src/data/characterCreator/manifest.json';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -470,5 +471,49 @@ describe('Character pack — composite cache key', () => {
 
   it('still collapses two identical appearances onto one entry', () => {
     expect(appearanceKey({ ...DEFAULT_APPEARANCE_V2 })).toBe(appearanceKey({ ...DEFAULT_APPEARANCE_V2 }));
+  });
+});
+
+describe('Pixel character — 8-bit shape coverage', () => {
+  it('every option the pack ships has a pixel shape', () => {
+    // A missing entry would render as nothing at all, so the option would silently
+    // do nothing in the creator. This is the guard against that.
+    expect(missingShapes()).toEqual([]);
+  });
+
+  it('draws the whole roster without throwing, on a stub context', () => {
+    const calls: string[] = [];
+    const ctx = {
+      fillStyle: '', save() {}, restore() {}, translate() {}, scale() {},
+      fillRect(x: number, y: number, w: number, h: number) { calls.push(`${x},${y},${w},${h}`); },
+    } as unknown as CanvasRenderingContext2D;
+    for (const hair of PACK_IDS.hair)
+      for (const facial of [null, ...PACK_IDS.facial.slice(0, 3)])
+        drawPixelCharacter(ctx, { ...DEFAULT_APPEARANCE_V2, hair, facial } as CharacterAppearanceV2);
+    for (const top of PACK_IDS.top)
+      drawPixelCharacter(ctx, { ...DEFAULT_APPEARANCE_V2, top } as CharacterAppearanceV2);
+    for (const bottom of PACK_IDS.bottom)
+      drawPixelCharacter(ctx, { ...DEFAULT_APPEARANCE_V2, bottom } as CharacterAppearanceV2);
+    for (const outerwear of PACK_IDS.outerwear)
+      drawPixelCharacter(ctx, { ...DEFAULT_APPEARANCE_V2, outerwear } as CharacterAppearanceV2);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('hood up hides the hair, matching the compositor rule', () => {
+    const drawn = (appearance: CharacterAppearanceV2) => {
+      const rects: string[] = [];
+      const ctx = {
+        fillStyle: '', save() {}, restore() {}, translate() {}, scale() {},
+        fillRect(x: number, y: number, w: number, h: number) { rects.push(`${x},${y},${w},${h}`); },
+      } as unknown as CanvasRenderingContext2D;
+      drawPixelCharacter(ctx, appearance);
+      return rects;
+    };
+    const afro = { ...DEFAULT_APPEARANCE_V2, hair: 'hair_afro', headwear: null } as CharacterAppearanceV2;
+    const hooded = { ...afro, headwear: 'hat_hood_up' } as CharacterAppearanceV2;
+    // The afro's distinctive wide crown rect must be absent once the hood is up.
+    const crown = '-9,-24,18,9';
+    expect(drawn(afro)).toContain(crown);
+    expect(drawn(hooded)).not.toContain(crown);
   });
 });

@@ -21,6 +21,8 @@ import { DEFAULT_APPEARANCE_V2, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS, OPTIO
   applyPreset, randomAppearanceV2, resolveCompatibility, availableOptions, labelFor, colorHex,
   type CharacterAppearanceV2, type LayerCategory } from './player/characterCreator/characterPack.ts';
 import { LayeredCharacterRenderer, appearanceKey } from './player/characterCreator/layeredRenderer.ts';
+import { drawPixelCharacterFramed, pixelCharacterThumb }
+  from './player/characterCreator/pixelCharacter.ts';
 import { loadAppearance, migrateLegacyAppearance } from './player/characterCreator/migration.ts';
 import { VILLAGERS } from './data/villagers.ts';
 import { HOME_INTERIORS, DEFAULT_THEME, BED_CONFIG, buildLayout, homeCollisionRects } from './data/homeInteriors.ts';
@@ -11012,16 +11014,21 @@ function _drawTitlePreview(){
   ctx2.fillStyle = "rgba(0,0,0,.34)";
   ctx2.beginPath(); ctx2.ellipse(W2/2, _floorY, W2*0.20, H2*0.014, 0, 0, 7); ctx2.fill();
 
-  if (_ccComposite){
+  {
+    // The 8-bit character the GAME actually draws, not the pack's painted art. The creator
+    // previewing one thing while the world rendered another was the whole problem.
     // Face tabs zoom to the head; body tabs frame the whole character. Both keep the
     // feet anchor honest — the zoom only changes scale and the visible window.
     const _face = _wizFocus === 'face';
-    const _height = _face ? Math.round(H2 * 2.35) : Math.round(H2 * 0.92);
-    const _feetY  = _face ? Math.round(_floorY + H2 * 1.30) : _floorY;
+    const _ap = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : DEFAULT_APPEARANCE_V2;
     ctx2.save();
     ctx2.beginPath(); ctx2.rect(0, 0, W2, H2); ctx2.clip();
-    CC_RENDERER.drawComposite(ctx2, _ccComposite, Math.round(W2/2), _feetY, _height);
+    // Inset a little so the character never touches the pedestal edge.
+    const _pad = Math.round(H2 * 0.06);
+    drawPixelCharacterFramed(ctx2, _ap, _pad, _pad, W2 - _pad * 2, H2 - _pad * 2, _face);
     ctx2.restore();
+    _ccPainted = true;
+    _ccSetLoading(false);          // nothing to wait for: the character is drawn synchronously
   }
   _titlePreviewRaf = requestAnimationFrame(_drawTitlePreview);
 }
@@ -11054,6 +11061,8 @@ let _ccPreloaded = false;
 // The composite currently on screen. Kept so the preview loop can draw every frame
 // without awaiting, and so a slow load never leaves a blank pedestal.
 let _ccComposite: HTMLCanvasElement | null = null;
+/** True once the creator preview has painted the 8-bit character at least once. */
+let _ccPainted = false;
 
 /**
  * Re-compose the preview for the current appearance. Async, and guarded by the renderer's
@@ -11084,40 +11093,34 @@ function _ccRepaint(){
  * Async and generation-guarded: paging or switching category before the thumbnails finish
  * must not drop stale images into the new grid, so each run tags the cells it owns.
  */
-let _ccThumbRun = 0;
-async function _ccFillThumbs(category: LayerCategory, ids: (string|null)[], base: CharacterAppearanceV2){
-  const run = ++_ccThumbRun;
+/**
+ * One option cell: the 8-bit character wearing that choice. Head-attached categories are
+ * framed on the head so a hairstyle fills the cell rather than being a speck on a body.
+ * Drawing pixels is synchronous and cheap, so there is no async race to guard against —
+ * the generation counter this used to need went away with the async compositor.
+ */
+const _ccPixelThumb = pixelCharacterThumb;
+function _ccFillThumbs(category: LayerCategory, ids: (string|null)[], base: CharacterAppearanceV2){
   const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  const headFramed = category === 'hair' || category === 'facial' || category === 'headwear' || category === 'accessory';
   for (const id of ids){
-    if (run !== _ccThumbRun) return;                       // superseded — stop work
     const host = document.querySelector(`[data-cc-thumb="${id === null ? '' : id}"]`) as HTMLElement;
     if (!host) continue;
     const box = host.getBoundingClientRect();
-    const w = (box.width || 56) * dpr, h = (box.height || 56) * dpr;
-    let canvas: HTMLCanvasElement | null = null;
-    try { canvas = await CC_RENDERER.thumbnail(base, category, id, w, h); } catch (e) { canvas = null; }
-    if (run !== _ccThumbRun || !canvas) continue;
-    if (!host.isConnected) continue;                       // grid was re-rendered underneath us
+    const appearance = { ...base, [category]: id } as CharacterAppearanceV2;
+    const canvas = _ccPixelThumb(appearance, headFramed, (box.width || 56) * dpr, (box.height || 56) * dpr);
     canvas.style.width = '100%'; canvas.style.height = '100%';
     host.textContent = ''; host.appendChild(canvas);
   }
 }
 /** The same treatment for presets: show the assembled character, not just its name. */
-async function _ccFillPresetThumbs(presets: any[]){
-  const run = ++_ccThumbRun;
+function _ccFillPresetThumbs(presets: any[]){
   const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
   for (const preset of presets){
-    if (run !== _ccThumbRun) return;
     const host = document.querySelector(`[data-cc-pthumb="${preset.id}"]`) as HTMLElement;
     if (!host) continue;
     const box = host.getBoundingClientRect();
-    const appearance = applyPreset(preset.id);
-    let canvas: HTMLCanvasElement | null = null;
-    try {
-      canvas = await CC_RENDERER.thumbnail(appearance, 'body', appearance.body,
-        (box.width || 56) * dpr, (box.height || 74) * dpr);
-    } catch (e) { canvas = null; }
-    if (run !== _ccThumbRun || !canvas || !host.isConnected) continue;
+    const canvas = _ccPixelThumb(applyPreset(preset.id), false, (box.width || 56) * dpr, (box.height || 74) * dpr);
     canvas.style.width = '100%'; canvas.style.height = '100%';
     host.textContent = ''; host.appendChild(canvas);
   }
@@ -19884,9 +19887,13 @@ if (import.meta.env.DEV) {
       return canvas ? canvas.toDataURL('image/png') : null;
     },
     // Compositor health: has a composite landed, and did any layer fail to load?
+    // The creator draws the 8-bit character directly, so "ready" now means the preview has
+    // painted at least once rather than that an async composite landed. `hasComposite` keeps
+    // its name because the gate contract and the e2e suite poll it.
     ccRenderState(){ return {
-      hasComposite: !!_ccComposite,
-      loadFailed: CC_RENDERER.hasFailed(),
+      hasComposite: _ccPainted,
+      renderer: 'pixel',
+      loadFailed: false,
       loadingVisible: !document.getElementById('cc-loading')?.hasAttribute('hidden'),
     }; },
     uiCouch(on:boolean){ if(!S.settings) S.settings={}; S.settings.couch=!!on; try{ applyCouchMode(); }catch(e){} return { couch:!!(document.body.classList.contains('couch-mode')) }; },

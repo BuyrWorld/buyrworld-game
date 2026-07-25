@@ -70,9 +70,9 @@ async function openCreator(page: Page) {
 const appearance = (page: Page) => page.evaluate(() => (window as any).__gate.ccAppearance());
 
 test.describe('character creator', () => {
-  test('composites the layered pack art into the preview canvas', async ({ page }) => {
+  test('draws the 8-bit character into the preview canvas', async ({ page }) => {
     await openCreator(page);
-    // The preview must contain actual painted pixels, not an empty/flat canvas.
+    // The preview must contain a real character, not an empty canvas.
     const stats = await page.evaluate(() => {
       const canvas = document.getElementById('title-preview') as HTMLCanvasElement;
       const ctx = canvas.getContext('2d')!;
@@ -83,14 +83,28 @@ test.describe('character creator', () => {
         if (data[i + 3] > 200) { opaque++; colours.add(`${data[i]},${data[i+1]},${data[i+2]}`); }
       }
       return { opaque, distinct: colours.size, w: canvas.width, h: canvas.height,
-        hasComposite: !!(window as any).__gate.ccAppearance() };
+        renderer: (window as any).__gate.ccRenderState().renderer };
     });
     // eslint-disable-next-line no-console
     console.log('preview canvas stats:', JSON.stringify(stats));
-    // Painted 2.5D art has far more distinct colours than the old flat procedural sprite,
-    // which drew from a handful of solid fills.
+    // The creator now draws the same procedural character the WORLD draws.
+    expect(stats.renderer).toBe('pixel');
     expect(stats.opaque).toBeGreaterThan(5000);
-    expect(stats.distinct).toBeGreaterThan(400);
+    // Counting distinct colours cannot tell the two renderers apart here: the preview's
+    // radial-gradient backdrop contributes hundreds on its own. What actually proves a
+    // character is being drawn is that the canvas RESPONDS to a change of appearance.
+    const signature = () => page.evaluate(() => {
+      const canvas = document.getElementById('title-preview') as HTMLCanvasElement;
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      let hash = 0;
+      for (let i = 0; i < data.length; i += 16) hash = (hash * 31 + data[i]) | 0;
+      return hash;
+    });
+    const before = await signature();
+    await page.locator('#cc-tabs .cc-tab:text-is("Hair")').click();
+    await page.locator('.cc-opt[aria-label="Bob"]').click();   // page 1 of the grid
+    await page.waitForTimeout(400);
+    expect(await signature()).not.toBe(before);
   });
 
   test('every category tab is reachable and switching keeps the current selection', async ({ page }) => {

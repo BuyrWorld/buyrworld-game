@@ -580,8 +580,12 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 .cc-tab[aria-selected="true"]{ border-color:var(--cyan); color:#eaf8ff; background:rgba(55,200,255,.14); }
 /* option carousel — a fixed grid page of PICTURES, never a scrolling wall of names */
 .cc-grid{ display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
-.cc-thumb{ display:block; width:100%; aspect-ratio:3/4; border-radius:7px; overflow:hidden;
-  background:linear-gradient(180deg,#1b1730,#12101d); }
+/* max-height matters: aspect-ratio alone lets a cell grow with the column, and at the
+   width the options column actually gets that made each thumb ~186px tall. Two rows of
+   those overflowed the panel and laid the grid OVER the footer, so the Start Life button
+   was covered and simply could not be clicked once a preset or a random look was chosen. */
+.cc-thumb{ display:block; width:100%; aspect-ratio:3/4; max-height:92px; border-radius:7px;
+  overflow:hidden; background:linear-gradient(180deg,#1b1730,#12101d); }
 .cc-thumb canvas{ display:block; }
 .cc-opt-label{ display:block; margin-top:4px; font-size:10px; line-height:1.2; opacity:.85;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
