@@ -2085,6 +2085,23 @@ let _cat = { x:41*TILE, y:28*TILE, tx:41*TILE, ty:28*TILE, pauseT:0, facing:1, m
 let _bflies = [];            // ambient butterflies (warm seasons)
 let _homeVil = null;         // wandering home-villager state (per home)
 let _homeVilLbl = null;      // {x,y,name} for the crisp home-villager label this frame
+// Interior residents that stroll around their room instead of standing frozen. Keyed by
+// interior tab; each holds a live {x,y,moving,facing}. The chat label + click hit-test
+// read the live position so tapping a walking resident still works.
+let _resWander: Record<string, any> = {};
+function _residentWander(key, wps, speed=0.7){
+  let w = _resWander[key];
+  if (!w || w._n !== wps.length){ w = _resWander[key] = { x:wps[0][0], y:wps[0][1], tx:wps[0][0], ty:wps[0][1], moving:false, facing:1, pauseT:0, _n:wps.length }; }
+  const dx=w.tx-w.x, dy=w.ty-w.y, d=Math.hypot(dx,dy)||1;
+  if (d < 2){
+    if (!w.pauseT) w.pauseT = Date.now() + 1800 + Math.random()*3400;   // linger a beat at each spot
+    if (Date.now() > w.pauseT){ const n = wps[Math.floor(Math.random()*wps.length)]; w.tx=n[0]; w.ty=n[1]; w.pauseT=0; }
+    w.moving = false;
+  } else {
+    w.x += dx/d*speed; w.y += dy/d*speed; w.moving = true; w.facing = dx>=0?1:-1;
+  }
+  return w;
+}
 let _homeAwayName = null;    // name of the home's occupant when they're away at work (crisp HTML note)
 let _homeVilBubble = null;   // {x,y,text} terrified shout from the occupant when trespassing
 const TRESPASS_CRIES = ["Who's there?! GET OUT!","AAAH! Intruder!","Get out of my house!!","Help! A burglar!","You?! OUT — now!"];
@@ -8657,12 +8674,14 @@ function drawInterior(t){
     drawEmojiC(ctx,"📻",_rh.x+_rh.w/2,_rh.y-8,11);
     if (_radioOn){ ctx.globalAlpha=0.4+Math.abs(Math.sin(t*4))*0.4; drawEmojiC(ctx,"🎵",_rh.x+_rh.w+7,_rh.y-6,9); ctx.globalAlpha=1; }
     else if (_radioIsUnlocked()){ ctx.globalAlpha=0.5+Math.abs(Math.sin(t*2))*0.3; drawEmojiC(ctx,"👆",_rh.x+_rh.w+7,_rh.y+2,9); ctx.globalAlpha=1; }
-    // Frost is home in the evenings/at night; out and about by day
+    // Frost is home in the evenings/at night; out and about by day. When home he strolls
+    // around the lodge (kettle, hearth, radio, chart table) rather than standing still.
     if (isNight() || gameHour() >= 18.5){
-      const _fx = W*0.5 + Math.sin(t*0.3)*5;
-      drawPerson(ctx, _fx, H-52, "#17161a", "#bfe8f7", t, false, IP.x >= _fx ? 1 : -1, null, "down");
-      drawEmojiC(ctx,"❄️",_fx+12,H-64,10);
-    }
+      const _wps = [[W*0.5,H-52],[W*0.36,H-64],[W-64,H-46],[W*0.6,H-58],[W*0.46,96]];
+      const fw = _residentWander('frost_lodge', _wps, 0.65);
+      drawPerson(ctx, Math.round(fw.x), Math.round(fw.y), "#17161a", "#bfe8f7", t, fw.moving, fw.facing, null, fw.moving?(fw.facing>=0?"right":"left"):"down", null, null, null, false);
+      drawEmojiC(ctx,"❄️", Math.round(fw.x)+12, Math.round(fw.y)-14, 10);
+    } else { delete _resWander['frost_lodge']; }
   } else if (S.tab==="boat_hire"){
     // Boat Hire shack — weathered timber, sandy floor
     room("#4a3820","#6a5030","#c0a060","#b09050","#2a1808");
@@ -9956,7 +9975,9 @@ function drawInterior(t){
           const _l = _intChat.lines[_intChat.idx];
           _iHtml += `<div class="int-chat"><span class="int-chat-name">${_res.name}:</span><span class="int-chat-txt"> ${esc(_l)}</span><span class="int-chat-dim"> · tap to continue</span></div>`;
         } else {
-          _iHtml += `<div class="int-vlbl" style="left:${(_res.x/W*100).toFixed(1)}%;top:${(((_res.y-30)/H)*100).toFixed(1)}%">💬 ${_res.name}</div>`;
+          const _rw = _resWander[S.tab];   // follow a strolling resident's live position
+          const _rx = _rw ? _rw.x : _res.x, _ry = _rw ? _rw.y : _res.y;
+          _iHtml += `<div class="int-vlbl" style="left:${(_rx/W*100).toFixed(1)}%;top:${(((_ry-30)/H)*100).toFixed(1)}%">💬 ${_res.name}</div>`;
         }
       }
     }
@@ -10688,7 +10709,9 @@ function interiorClick(e){
   {
     const _res = INTERIOR_RESIDENTS[S.tab];
     if (_res){
-      if (Math.hypot(cx-_res.x, cy-_res.y) < (_res.r || 34)){
+      const _rw = _resWander[S.tab];   // hit-test the strolling resident where they actually are
+      const _rx = _rw ? _rw.x : _res.x, _ry = _rw ? _rw.y : _res.y;
+      if (Math.hypot(cx-_rx, cy-_ry) < (_res.r || 40)){
         if (_intChat && _intChat.name === _res.name) _intChat.idx = (_intChat.idx+1) % _res.lines.length;
         else { _intChat = { name:_res.name, lines:_res.lines, idx:0 }; if (!S.npcMet) S.npcMet = true; }
         return;
