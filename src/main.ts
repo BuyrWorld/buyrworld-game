@@ -84,7 +84,7 @@ import { LORE, loreById, loreFound, isLoreComplete } from './data/lore.ts';
 import { POOL, POCKETS, BALL_COLORS, ballGroup, isStripe, rackBalls, allStopped, stepBalls, shootCue, remaining, resolveShot } from './data/pool.ts';
 import { FARM_CROPS, MAX_PLOTS, cropsForLevel, plotsUnlocked as farmPlotsUnlocked, waterReductionMs, fertilisedYield, WATER_COST, FERTILISE_COST } from './data/farming.ts';
 import { BR, BOT_NAMES, BOT_COLORS, spawnFighters, stormRadius, outsideStorm, applyDamage, aliveCount, aliveEnemies, player as brPlayer, playerWon, playerLost, nearestEnemy, aimAngle, bulletHits, clampToArena, STORM_CX, STORM_CY, WEAPONS, weaponById, weaponDamage, applyHit, BR_SHIELD_MAX, PERSONALITIES, COVER, POIS, pointBlocked, segmentBlocked, moveFighter, spawnLoot, evaluateMedals, stormClosing, stormNextRadius, stormTicksToClose, stormDamage } from './data/battle.ts';
-import { CUES, cueById, cuePower, cueAim, cueOwned, canBuyCue } from './data/cues.ts';
+import { CUES, cueById, cuePower, cueAim, cueGuide, cueSpin, cueTime, cueReflect, cueStatPct, cueOwned, canBuyCue } from './data/cues.ts';
 import { DART_SECTORS, DART_RINGS, scoreAt as dartScoreAt, aimPointFor, DART_DIFFICULTIES, difficultyById, DARTS_START, dartOutcome, botTarget, playerSwayAmp, swayOffset, releaseScatter } from './data/darts.ts';
 import { COMMISSION_DEFS, commissionById, commissionCoins, commissionXp, commissionRep, repTierUnlocked, repTitle, availableCommissions, rollCommissionBoard, commissionProgress, commissionDone } from './data/commissions.ts';
 import { STRIKER_FEE, strikerReward } from './data/fairground.ts';
@@ -15348,13 +15348,16 @@ let _pubTableRect = null;   // clickable bounds of the pub's decorative table
 let _homeConsoleRect = null; // clickable bounds of the games console in the cottage
 let _pubDartsRect = null;    // clickable bounds of the pub dartboard
 const POOL_SHOT_TIME = 30000;   // shot clock (ms) for each player
+function _poolShotClockMs(){ return POOL_SHOT_TIME + cueTime(S.poolCue)*1000; }
 function openPool(){
   if (document.getElementById("pool-modal")) return;
   _pool = {
     balls: rackBalls(), turn:'you', phase:'aim',
     groups:{ you:null, rex:null },
-    msg:'Your break! Drag back from the white ball and release to shoot.',
-    aiming:false, aimAngle:Math.PI*0.02, aimPower:0,
+    msg:'Your break! Drag the felt to aim, set power, then Shoot.',
+    aimAngle:Math.PI*0.02, aimPower:0.6,    // aim + power are now SEPARATE
+    spin:{ x:0, y:0 },                       // english: x=side, y=follow(+)/draw(-)
+    aiming:false, settingPower:false,
     shotFirstHit:null, shotPotted:[], breakDone:false,
     turnStartAt: Date.now(),
     raf:0, over:false,
@@ -15362,44 +15365,110 @@ function openPool(){
   const _mobile = (typeof window!=="undefined") && (window.matchMedia?.("(max-width: 860px)").matches || ('ontouchstart' in window));
   const el = document.createElement("div");
   el.id = "pool-modal"; el.className = "dd-modal" + (_mobile ? " pool-fs" : "");
-  el.innerHTML = `<div class="dd-card" style="max-width:660px">
+  el.innerHTML = `<div class="dd-card" style="max-width:720px">
     <button class="vp-close" id="pool-close">✕</button>
     <div class="dd-title">🎱 8-Ball Pool <button id="pool-cues" style="float:right;background:#5a3a1a;color:#ffd666;border:none;padding:3px 10px;border-radius:5px;cursor:pointer;font-size:11px;font-weight:700">${cueById(S.poolCue).ic} Cue Rack</button></div>
-    <div id="pool-msg" class="dd-sub" style="min-height:28px">${_pool.msg}</div>
+    <div id="pool-msg" class="dd-sub" style="min-height:24px">${_pool.msg}</div>
     <div id="pool-tray" style="font-size:11px;margin:2px 0 6px"></div>
-    <div style="position:relative;width:100%;background:#3a2410;border-radius:10px;padding:10px">
-      <canvas id="pool-cv" width="${POOL.W}" height="${POOL.H}" style="width:100%;height:auto;display:block;border-radius:6px;touch-action:none;cursor:crosshair"></canvas>
+    <div style="display:flex;gap:10px;align-items:stretch;background:#3a2410;border-radius:10px;padding:10px">
+      <div style="position:relative;flex:1;min-width:0">
+        <canvas id="pool-cv" width="${POOL.W}" height="${POOL.H}" style="width:100%;height:auto;display:block;border-radius:6px;touch-action:none;cursor:crosshair"></canvas>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:64px;flex-shrink:0">
+        <div style="font-size:9px;color:#e8d0a0;letter-spacing:.5px">POWER</div>
+        <canvas id="pool-power" width="30" height="150" style="touch-action:none;cursor:pointer;border-radius:6px;background:#241608"></canvas>
+        <div style="font-size:9px;color:#e8d0a0;letter-spacing:.5px;margin-top:2px">SPIN</div>
+        <canvas id="pool-spin" width="52" height="52" style="touch-action:none;cursor:pointer;border-radius:50%;background:#f4f0e6"></canvas>
+        <button id="pool-shoot" style="width:100%;margin-top:4px;background:#2a7a2a;color:#fff;border:none;padding:8px 4px;border-radius:6px;cursor:pointer;font-weight:800;font-size:12px">SHOOT</button>
+      </div>
     </div>
-    <div id="pool-hud" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:12px;flex-wrap:wrap"></div>
+    <div style="font-size:10px;color:var(--dim);margin-top:5px;text-align:center">Drag the felt to aim · drag POWER · tap SPIN for english · <b>Space</b>/Shoot to fire · <b>←/→</b> fine-aim</div>
+    <div id="pool-hud" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;font-size:12px;flex-wrap:wrap"></div>
   </div>`;
   document.body.appendChild(el);
   if (_mobile){ try{ el.requestFullscreen?.(); }catch(e){} }
   const cv = document.getElementById("pool-cv");
-  const _loc = (e)=>{ const r=cv.getBoundingClientRect(); const p=(e.touches&&e.touches[0])||e; return { x:(p.clientX-r.left)*(cv.width/r.width), y:(p.clientY-r.top)*(cv.height/r.height) }; };
+  const pw = document.getElementById("pool-power");
+  const sp = document.getElementById("pool-spin");
+  const _loc = (elm,e)=>{ const r=elm.getBoundingClientRect(); const p=(e.touches&&e.touches[0])||e; return { x:(p.clientX-r.left)*(elm.width/r.width), y:(p.clientY-r.top)*(elm.height/r.height) }; };
   const cue = ()=> _pool.balls.find(b=>b.n===0);
-  const _down = (e)=>{ if(_pool.phase!=='aim'||_pool.turn!=='you'||_pool.over) return; e.preventDefault(); _pool.aiming=true; _aim(e); };
-  const _aim = (e)=>{ if(!_pool.aiming) return; const c=cue(); const m=_loc(e);
-    _pool.aimAngle = Math.atan2(c.y-m.y, c.x-m.x);            // pull back to aim (mobile style)
-    _pool.aimPower = Math.max(0, Math.min(1, Math.hypot(m.x-c.x, m.y-c.y)/240)); };
-  const _up = (e)=>{ if(!_pool||!_pool.aiming) return; _pool.aiming=false;
-    // only fire on your own turn while the table is still (never while balls move)
-    if(_pool.phase==='aim' && _pool.turn==='you' && !_pool.over && _pool.aimPower>0.06){
-      shootCue(_pool.balls, _pool.aimAngle, _pool.aimPower);
-      const _cp = cuePower(S.poolCue); const c=cue(); if(c){ c.vx*=_cp; c.vy*=_cp; }   // cue upgrade: a firmer hit
-      _pool.phase='sim'; _pool.shotFirstHit=null; _pool.shotPotted=[]; _pool.shotFrom='you'; }
-    _pool.aimPower=0; };
-  cv.addEventListener("mousedown",_down); cv.addEventListener("mousemove",_aim); window.addEventListener("mouseup",_up);
-  cv.addEventListener("touchstart",_down,{passive:false}); cv.addEventListener("touchmove",(e)=>{e.preventDefault();_aim(e);},{passive:false}); window.addEventListener("touchend",_up);
-  const close = ()=>{ cancelAnimationFrame(_pool.raf); window.removeEventListener("mouseup",_up); window.removeEventListener("touchend",_up); try{ if(document.fullscreenElement) document.exitFullscreen?.(); }catch(e){} el.remove(); _pool=null; };
+  const myTurn = ()=> _pool.phase==='aim' && _pool.turn==='you' && !_pool.over;
+  // AIM — drag anywhere on the felt to rotate the aim line around the cue ball (precise;
+  // never fires on release). Power + spin are set separately, so aiming stays clean.
+  const _aimDown = (e)=>{ if(!myTurn()) return; e.preventDefault(); _pool.aiming=true; _aimMove(e); };
+  const _aimMove = (e)=>{ if(!_pool||!_pool.aiming) return; const c=cue(); const m=_loc(cv,e);
+    if (Math.hypot(m.x-c.x, m.y-c.y) > 6) _pool.aimAngle = Math.atan2(m.y-c.y, m.x-c.x); };   // point the LINE toward the drag
+  const _aimUp = ()=>{ if(_pool) _pool.aiming=false; };
+  cv.addEventListener("mousedown",_aimDown); cv.addEventListener("mousemove",_aimMove);
+  cv.addEventListener("touchstart",_aimDown,{passive:false}); cv.addEventListener("touchmove",(e)=>{e.preventDefault();_aimMove(e);},{passive:false});
+  // POWER slider — drag vertically (bottom = 0, top = full).
+  const _pwSet = (e)=>{ const m=_loc(pw,e); _pool.aimPower=Math.max(0.05,Math.min(1, 1-(m.y/pw.height))); _poolDrawPower(); };
+  const _pwDown = (e)=>{ if(!myTurn()) return; e.preventDefault(); _pool.settingPower=true; _pwSet(e); };
+  const _pwMove = (e)=>{ if(_pool&&_pool.settingPower){ e.preventDefault?.(); _pwSet(e); } };
+  const _pwUp = ()=>{ if(_pool) _pool.settingPower=false; };
+  pw.addEventListener("mousedown",_pwDown); pw.addEventListener("touchstart",_pwDown,{passive:false});
+  window.addEventListener("mousemove",_pwMove); window.addEventListener("touchmove",_pwMove,{passive:false});
+  // SPIN dial — tap where on the cue ball to strike: up=follow, down=draw, sides=english.
+  // Clamped to the cue's Spin stat so upgrades unlock more english.
+  const _spSet = (e)=>{ const m=_loc(sp,e); const cx=sp.width/2, cy=sp.height/2, rad=sp.width/2-4;
+    let dx=(m.x-cx)/rad, dy=(m.y-cy)/rad; const d=Math.hypot(dx,dy); if(d>1){ dx/=d; dy/=d; }
+    const cap=cueSpin(S.poolCue); _pool.spin={ x:Math.max(-1,Math.min(1,dx))*cap, y:Math.max(-1,Math.min(1,-dy))*cap }; _poolDrawSpin(); };
+  const _spDown=(e)=>{ if(!myTurn()) return; e.preventDefault(); _spSet(e); };
+  sp.addEventListener("mousedown",_spDown); sp.addEventListener("touchstart",_spDown,{passive:false});
+  // SHOOT — fire at the current aim + power + spin (also Space / controller A).
+  const _shoot = ()=>{ if(!myTurn() || _pool.aimPower<0.05) return;
+    shootCue(_pool.balls, _pool.aimAngle, _pool.aimPower, _pool.spin);
+    const c=cue(); const _cp=cuePower(S.poolCue); if(c){ c.vx*=_cp; c.vy*=_cp; }   // cue upgrade: firmer hit
+    _pool.phase='sim'; _pool.shotFirstHit=null; _pool.shotPotted=[]; _pool.shotFrom='you'; _pool.aiming=false; _pool.settingPower=false;
+    try{ SFX.snap && SFX.snap(); }catch(e){} };
+  document.getElementById("pool-shoot").onclick = _shoot;
+  const _key = (e)=>{ if(!myTurn()) return;
+    if(e.key===' '||e.key==='Enter'){ e.preventDefault(); _shoot(); }
+    else if(e.key==='ArrowLeft'){ e.preventDefault(); _pool.aimAngle -= 0.012; }
+    else if(e.key==='ArrowRight'){ e.preventDefault(); _pool.aimAngle += 0.012; }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); _pool.aimPower=Math.min(1,_pool.aimPower+0.05); _poolDrawPower(); }
+    else if(e.key==='ArrowDown'){ e.preventDefault(); _pool.aimPower=Math.max(0.05,_pool.aimPower-0.05); _poolDrawPower(); } };
+  window.addEventListener("keydown",_key,true);
+  const close = ()=>{ cancelAnimationFrame(_pool.raf);
+    window.removeEventListener("mousemove",_pwMove); window.removeEventListener("touchmove",_pwMove); window.removeEventListener("mouseup",_allUp); window.removeEventListener("touchend",_allUp); window.removeEventListener("keydown",_key,true);
+    try{ if(document.fullscreenElement) document.exitFullscreen?.(); }catch(e){} el.remove(); _pool=null; };
+  const _allUp = ()=>{ _aimUp(); _pwUp(); };
+  window.addEventListener("mouseup",_allUp); window.addEventListener("touchend",_allUp);
   document.getElementById("pool-close").onclick = close;
   document.getElementById("pool-cues").onclick = ()=> openCueShop();
   el.addEventListener("click", e=>{ if(e.target===el) close(); });
+  _poolDrawPower(); _poolDrawSpin();
   _poolLoop();
+}
+// The vertical POWER meter (0 at bottom → full at top; red near max).
+function _poolDrawPower(){
+  const c=document.getElementById("pool-power"); if(!c||!_pool) return; const g=c.getContext("2d");
+  g.clearRect(0,0,c.width,c.height); g.fillStyle="#160f06"; g.fillRect(0,0,c.width,c.height);
+  const p=_pool.aimPower||0, fh=c.height*p, y=c.height-fh;
+  const grd=g.createLinearGradient(0,c.height,0,0); grd.addColorStop(0,"#68cc68"); grd.addColorStop(0.7,"#e8c040"); grd.addColorStop(1,"#e84040");
+  g.fillStyle=grd; g.fillRect(0,y,c.width,fh);
+  g.strokeStyle="#e8d0a0"; g.lineWidth=2; g.strokeRect(1,1,c.width-2,c.height-2);
+  g.fillStyle="#fff"; g.font="700 9px monospace"; g.textAlign="center"; g.fillText(Math.round(p*100)+"%", c.width/2, 12);
+}
+// The SPIN dial — a cue-ball face with a marker at the chosen english contact point.
+function _poolDrawSpin(){
+  const c=document.getElementById("pool-spin"); if(!c||!_pool) return; const g=c.getContext("2d");
+  const cx=c.width/2, cy=c.height/2, rad=c.width/2-4, cap=cueSpin(S.poolCue);
+  g.clearRect(0,0,c.width,c.height);
+  g.fillStyle="#f4f0e6"; g.beginPath(); g.arc(cx,cy,rad,0,7); g.fill();
+  g.strokeStyle="#bdb49c"; g.lineWidth=1; g.beginPath(); g.arc(cx,cy,rad,0,7); g.stroke();
+  g.strokeStyle="rgba(0,0,0,.12)"; g.beginPath(); g.moveTo(cx-rad,cy); g.lineTo(cx+rad,cy); g.moveTo(cx,cy-rad); g.lineTo(cx,cy+rad); g.stroke();
+  // the cap ring the marker can reach (shows how much english this cue allows)
+  g.strokeStyle="rgba(90,140,220,.35)"; g.setLineDash([2,2]); g.beginPath(); g.arc(cx,cy,rad*cap,0,7); g.stroke(); g.setLineDash([]);
+  const mx=cx + (cap?(_pool.spin.x/cap):0)*rad, my=cy - (cap?(_pool.spin.y/cap):0)*rad;
+  g.fillStyle="#d02020"; g.beginPath(); g.arc(mx,my,4.5,0,7); g.fill();
+  g.strokeStyle="#fff"; g.lineWidth=1; g.beginPath(); g.arc(mx,my,4.5,0,7); g.stroke();
 }
 // Buy / equip pool cues — slight advantages (power + aim projection).
 function openCueShop(){
   if(document.getElementById("cue-modal")) return;
   const el=document.createElement("div"); el.id="cue-modal"; el.className="dd-modal";
+  const _bar=(label,pct,col)=>`<div style="display:flex;align-items:center;gap:5px;font-size:9px;color:var(--dim)"><span style="width:38px;flex-shrink:0">${label}</span><span style="flex:1;height:5px;background:rgba(0,0,0,.18);border-radius:3px;overflow:hidden"><span style="display:block;height:5px;width:${pct}%;background:${col}"></span></span></div>`;
   const rows=CUES.map(c=>{
     const owned=cueOwned(S.poolCues,c.id), equipped=S.poolCue===c.id, can=canBuyCue(S.coins,S.poolCues,c.id);
     const btn = equipped ? `<span style="font-size:11px;font-weight:800;color:#4aa86a">✓ Equipped</span>`
@@ -15408,16 +15477,20 @@ function openCueShop(){
     return `<div style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid rgba(0,0,0,.08)">
       <div style="font-size:24px;width:28px;text-align:center">${c.ic}</div>
       <div style="flex:1;min-width:0"><div style="font-weight:800;font-size:13px">${c.n}${equipped?' <span style="color:#4aa86a;font-weight:400">· in hand</span>':''}</div>
-        <div style="font-size:11px;color:var(--dim)">${c.ds}</div>
-        <div style="font-size:10px;color:var(--dim)">Power +${Math.round((c.power-1)*100)}% · Aim ×${c.aim.toFixed(1)}</div></div>
+        <div style="font-size:11px;color:var(--dim);margin-bottom:3px">${c.ds}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 10px">
+          ${_bar('Force', cueStatPct('power',c.id), '#e07a3a')}${_bar('Aim', cueStatPct('guide',c.id), '#5a9adc')}
+          ${_bar('Spin', cueStatPct('spin',c.id), '#8a5ad0')}${_bar('Time', cueStatPct('time',c.id), '#4aa86a')}
+        </div>
+        ${c.reflect?`<div style="font-size:9px;color:#5ad1ff;margin-top:2px">↩ guideline banks off the rail</div>`:''}</div>
       <div style="flex-shrink:0">${btn}</div>
     </div>`;
   }).join("");
-  el.innerHTML=`<div class="dd-card" style="max-width:480px">
+  el.innerHTML=`<div class="dd-card" style="max-width:500px">
     <button class="vp-close" onclick="document.getElementById('cue-modal').remove()">✕</button>
     <div class="dd-title">🎱 The Cue Rack</div>
-    <div class="dd-sub">Better cues hit a touch harder and show a longer aim line.</div>
-    <div style="max-height:56vh;overflow-y:auto">${rows}</div></div>`;
+    <div class="dd-sub">Better cues bring more Force, a longer Aim line, stronger Spin (english) and extra Time on the clock.</div>
+    <div style="max-height:60vh;overflow-y:auto">${rows}</div></div>`;
   document.body.appendChild(el);
   el.addEventListener("click",e=>{ if(e.target===el) el.remove(); });
   el.querySelectorAll("[data-cue-buy]").forEach(b=> b.onclick=()=>{ const id=b.getAttribute("data-cue-buy"); const c=cueById(id);
@@ -15450,14 +15523,14 @@ function _poolHud(){
     }
   }
   // shot clock
-  const _rem = _pool.over ? 0 : Math.max(0, POOL_SHOT_TIME - (Date.now()-_pool.turnStartAt));
+  const _rem = _pool.over ? 0 : Math.max(0, _poolShotClockMs() - (Date.now()-_pool.turnStartAt));
   const _sec = Math.ceil(_rem/1000);
   const timer = _pool.over ? '' : `<span style="font-weight:800;color:${_sec<=5?'#e85040':'var(--dim)'};font-variant-numeric:tabular-nums">⏱ ${_sec}s</span>`;
   const btns = _pool.over ? `<button id="pool-again" style="background:#2a7a2a;color:#fff;border:none;padding:6px 14px;border-radius:5px;cursor:pointer;font-weight:700">🎱 Rack again</button>` : '';
   h.innerHTML = `<span><b>You:</b> ${label}${yg?` · ${yn} left`:''}</span>
     <span style="color:${_pool.turn==='you'?'#68cc68':'#c89040'};font-weight:700">${_pool.over?'':(_pool.turn==='you'?'● Your shot':'○ Rex is thinking…')}</span>
     ${timer}${btns}`;
-  const ag = document.getElementById("pool-again"); if(ag) ag.onclick = ()=>{ Object.assign(_pool,{ balls:rackBalls(), turn:'you', phase:'aim', groups:{you:null,rex:null}, over:false, breakDone:false, shotPotted:[], shotFirstHit:null, turnStartAt:Date.now(), msg:'Fresh rack — your break!' }); _poolSetMsg(_pool.msg); };
+  const ag = document.getElementById("pool-again"); if(ag) ag.onclick = ()=>{ Object.assign(_pool,{ balls:rackBalls(), turn:'you', phase:'aim', groups:{you:null,rex:null}, over:false, breakDone:false, shotPotted:[], shotFirstHit:null, turnStartAt:Date.now(), spin:{x:0,y:0}, aimPower:0.6, msg:'Fresh rack — your break!' }); _poolSetMsg(_pool.msg); try{ _poolDrawPower(); _poolDrawSpin(); }catch(e){} };
 }
 function _poolSetMsg(m){ _pool.msg=m; const e=document.getElementById("pool-msg"); if(e) e.textContent=m; }
 function _poolLoop(){
@@ -15470,7 +15543,7 @@ function _poolLoop(){
     if(allStopped(_pool.balls)) _poolResolve();
   } else if(_pool.phase==='aim' && !_pool.over){
     // shot clock — running out forfeits the shot
-    if(Date.now()-_pool.turnStartAt > POOL_SHOT_TIME){
+    if(Date.now()-_pool.turnStartAt > _poolShotClockMs()){
       if(_pool.turn==='you'){
         _pool.aiming=false; _pool.aimPower=0;
         _pool.turn='rex'; _pool.turnStartAt=Date.now();
@@ -15502,6 +15575,8 @@ function _poolResolve(){
   _pool.turn = r.nextTurn;
   _pool.phase='aim';
   _pool.turnStartAt = Date.now();   // reset the shot clock for the new turn
+  _pool.spin = { x:0, y:0 };        // english resets each shot
+  try{ _poolDrawSpin(); }catch(e){}
   if(r.keepTurn){
     _poolSetMsg(shooter==='you' ? 'Nice pot — go again!' : 'Rex pots one and lines up the next…');
   } else {
@@ -15565,38 +15640,43 @@ function _poolDraw(){
   g.strokeStyle="rgba(255,255,255,.12)"; g.lineWidth=1; g.beginPath(); g.moveTo(W*0.26,8); g.lineTo(W*0.26,H-8); g.stroke();
   // pockets
   for(const p of POCKETS){ g.fillStyle="#0a0a0a"; g.beginPath(); g.arc(Math.max(6,Math.min(W-6,p.x)),Math.max(6,Math.min(H-6,p.y)),POOL.POCKET*0.8,0,7); g.fill(); }
-  // aim guide (your turn, aiming or resting)
+  // aim guide (your turn) — a proper guideline whose length + rail-reflection come from
+  // the equipped cue. Always shown so aiming is legible, not just while dragging.
   if(_pool.phase==='aim'&&_pool.turn==='you'&&!_pool.over){
     const c=_pool.balls.find(b=>b.n===0);
     if(c&&!c.potted){
-      const ang=_pool.aimAngle, hit=_poolAimTrace(c,ang);
-      g.strokeStyle="rgba(255,255,255,.55)"; g.lineWidth=1.5; g.setLineDash([6,6]);
+      const ang=_pool.aimAngle, maxLen=cueGuide(S.poolCue), hit=_poolAimTrace(c,ang,maxLen);
+      g.strokeStyle="rgba(255,255,255,.6)"; g.lineWidth=1.5; g.setLineDash([6,6]);
       g.beginPath(); g.moveTo(c.x,c.y); g.lineTo(hit.x,hit.y); g.stroke(); g.setLineDash([]);
-      g.strokeStyle="rgba(255,255,255,.7)"; g.beginPath(); g.arc(hit.x,hit.y,POOL.R,0,7); g.stroke();
-      // physics projection: where the OBJECT ball will travel (line of centres from
-      // the ghost contact through the ball) + the cue's tangent deflection.
+      g.strokeStyle="rgba(255,255,255,.75)"; g.beginPath(); g.arc(hit.x,hit.y,POOL.R,0,7); g.stroke();   // ghost ball
       if(hit.ball){
+        // OBJECT ball projected travel (line of centres) + arrow, and the cue's tangent.
         const ox=hit.ball.x-hit.x, oy=hit.ball.y-hit.y, od=Math.hypot(ox,oy)||1;
         const ux=ox/od, uy=oy/od, len=44*cueAim(S.poolCue);
         const ex=hit.ball.x+ux*len, ey=hit.ball.y+uy*len;
         g.strokeStyle="rgba(255,220,90,.9)"; g.lineWidth=2;
         g.beginPath(); g.moveTo(hit.ball.x,hit.ball.y); g.lineTo(ex,ey); g.stroke();
-        const ah=Math.atan2(uy,ux);   // arrowhead
+        const ah=Math.atan2(uy,ux);
         g.fillStyle="rgba(255,220,90,.95)"; g.beginPath();
         g.moveTo(ex,ey); g.lineTo(ex-Math.cos(ah-0.4)*7,ey-Math.sin(ah-0.4)*7); g.lineTo(ex-Math.cos(ah+0.4)*7,ey-Math.sin(ah+0.4)*7);
         g.closePath(); g.fill();
-        // cue ball deflects along the tangent (perpendicular to the object line)
         const px=-uy, py=ux;
         g.strokeStyle="rgba(160,220,255,.5)"; g.lineWidth=1.5; g.setLineDash([3,4]);
         g.beginPath(); g.moveTo(hit.x,hit.y); g.lineTo(hit.x+px*22,hit.y+py*22); g.moveTo(hit.x,hit.y); g.lineTo(hit.x-px*22,hit.y-py*22); g.stroke(); g.setLineDash([]);
+      } else if(hit.reflect && cueReflect(S.poolCue)){
+        // no ball ahead → the guideline banks off the rail (top-tier cues only).
+        g.strokeStyle="rgba(120,220,255,.5)"; g.lineWidth=1.5; g.setLineDash([5,5]);
+        g.beginPath(); g.moveTo(hit.x,hit.y); g.lineTo(hit.reflect.x,hit.reflect.y); g.stroke(); g.setLineDash([]);
       }
-      if(_pool.aiming){
-        // cue stick behind the ball + power bar
-        const bx=c.x-Math.cos(ang)*(16+_pool.aimPower*70), by=c.y-Math.sin(ang)*(16+_pool.aimPower*70);
-        const tx=c.x-Math.cos(ang)*150, ty=c.y-Math.sin(ang)*150;
-        g.strokeStyle="#d8a860"; g.lineWidth=5; g.beginPath(); g.moveTo(bx,by); g.lineTo(tx,ty); g.stroke();
-        g.strokeStyle="#6a4a28"; g.lineWidth=5; g.beginPath(); g.moveTo(tx,ty); g.lineTo(tx-Math.cos(ang)*30,ty-Math.sin(ang)*30); g.stroke();
-        g.fillStyle="#111"; g.fillRect(10,H-16,120,8); g.fillStyle=_pool.aimPower>0.8?"#e84040":"#68cc68"; g.fillRect(10,H-16,120*_pool.aimPower,8);
+      // cue stick behind the ball, pulled back with power (always visible on your turn).
+      const bx=c.x-Math.cos(ang)*(16+_pool.aimPower*70), by=c.y-Math.sin(ang)*(16+_pool.aimPower*70);
+      const tx=c.x-Math.cos(ang)*(150+_pool.aimPower*40), ty=c.y-Math.sin(ang)*(150+_pool.aimPower*40);
+      g.strokeStyle="#d8a860"; g.lineWidth=5; g.beginPath(); g.moveTo(bx,by); g.lineTo(tx,ty); g.stroke();
+      g.strokeStyle="#6a4a28"; g.lineWidth=5; g.beginPath(); g.moveTo(tx,ty); g.lineTo(tx-Math.cos(ang)*30,ty-Math.sin(ang)*30); g.stroke();
+      g.fillStyle="#1a1108"; g.beginPath(); g.arc(bx,by,3,0,7); g.fill();   // tip
+      // english marker on the cue ball (where you'll strike it)
+      if(_pool.spin && (_pool.spin.x||_pool.spin.y)){
+        g.fillStyle="#d02020"; g.beginPath(); g.arc(c.x+_pool.spin.x*POOL.R*0.6, c.y-_pool.spin.y*POOL.R*0.6, 2.4, 0, 7); g.fill();
       }
     }
   }
@@ -15614,7 +15694,7 @@ function _poolDraw(){
   }
   // shot-clock ring (top-right of the table)
   if(!_pool.over && _pool.phase==='aim'){
-    const rem=Math.max(0,POOL_SHOT_TIME-(Date.now()-_pool.turnStartAt)), frac=rem/POOL_SHOT_TIME;
+    const _clk=_poolShotClockMs(); const rem=Math.max(0,_clk-(Date.now()-_pool.turnStartAt)), frac=rem/_clk;
     const cx2=W-20, cy2=20, rr=12;
     g.strokeStyle="rgba(0,0,0,.45)"; g.lineWidth=3; g.beginPath(); g.arc(cx2,cy2,rr,0,7); g.stroke();
     g.strokeStyle=rem<=5000?"#e85040":(_pool.turn==='you'?"#68cc68":"#e0a060"); g.lineWidth=3;
@@ -15622,20 +15702,37 @@ function _poolDraw(){
     g.fillStyle="#fff"; g.font="bold 10px sans-serif"; g.textAlign="center"; g.textBaseline="middle"; g.fillText(String(Math.ceil(rem/1000)),cx2,cy2); g.textAlign="left"; g.textBaseline="alphabetic";
   }
 }
-// Trace the aim line to the first ball or cushion it would meet, and return the
-// ball that would be struck (if any) so we can project its travel direction.
-function _poolAimTrace(c, ang){
+// Trace the aim line to the first ball or cushion it meets, clamped to `maxLen` (the
+// cue's guideline length). Returns the struck ball (if any) for the object projection,
+// and — when it ends on a cushion — a reflected segment for cues that bank off the rail.
+function _poolAimTrace(c, ang, maxLen){
+  maxLen = maxLen || 900;
   const dx=Math.cos(ang), dy=Math.sin(ang);
-  let best=Infinity, hx=c.x+dx*900, hy=c.y+dy*900, hitBall=null;
+  let best=Infinity, hitBall=null;
   for(const b of _pool.balls){ if(b.potted||b.n===0) continue;
     const ex=b.x-c.x, ey=b.y-c.y; const proj=ex*dx+ey*dy; if(proj<=0) continue;
-    const perp=Math.abs(ex*dy-ey*dx); if(perp<POOL.R*2){ const t=proj-Math.sqrt(Math.max(0,(POOL.R*2)**2-perp*perp)); if(t<best){ best=t; hx=c.x+dx*t; hy=c.y+dy*t; hitBall=b; } } }
-  // cushions — nearest wall intersection ahead of the cue
-  const tx = dx>0?(POOL.W-POOL.R-c.x)/dx : dx<0?(POOL.R-c.x)/dx : Infinity;
-  const ty = dy>0?(POOL.H-POOL.R-c.y)/dy : dy<0?(POOL.R-c.y)/dy : Infinity;
-  const tw=Math.min(tx<0?Infinity:tx, ty<0?Infinity:ty);
-  if(tw<best){ hx=c.x+dx*tw; hy=c.y+dy*tw; hitBall=null; }
-  return { x:hx, y:hy, ball:hitBall };
+    const perp=Math.abs(ex*dy-ey*dx); if(perp<POOL.R*2){ const t=proj-Math.sqrt(Math.max(0,(POOL.R*2)**2-perp*perp)); if(t<best){ best=t; hitBall=b; } } }
+  // nearest cushion intersection ahead of the cue
+  const txw = dx>0?(POOL.W-POOL.R-c.x)/dx : dx<0?(POOL.R-c.x)/dx : Infinity;
+  const tyw = dy>0?(POOL.H-POOL.R-c.y)/dy : dy<0?(POOL.R-c.y)/dy : Infinity;
+  const cushT = Math.min(txw<0?Infinity:txw, tyw<0?Infinity:tyw);
+  let ballT = hitBall ? best : Infinity;
+  // ball wins only if it's closer than the cushion AND within the guideline length
+  if(ballT <= cushT && ballT <= maxLen){
+    return { x:c.x+dx*ballT, y:c.y+dy*ballT, ball:hitBall, reflect:null };
+  }
+  // otherwise the line ends at the cushion (or the max length, whichever is first)
+  const endT = Math.min(cushT, maxLen);
+  const ex=c.x+dx*endT, ey=c.y+dy*endT;
+  let reflect=null;
+  if(endT===cushT && cushT<maxLen && isFinite(cushT)){
+    // reflect the remaining length off whichever rail we met
+    let rdx=dx, rdy=dy;
+    if(cushT===txw) rdx=-dx; if(cushT===tyw) rdy=-dy;
+    const remain=Math.min(maxLen-cushT, 260);
+    reflect={ x:ex+rdx*remain, y:ey+rdy*remain };
+  }
+  return { x:ex, y:ey, ball:null, reflect };
 }
 // ===== Battle Royale — the console mini game in the player's cottage =====
 let _br = null;

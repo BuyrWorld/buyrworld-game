@@ -12,6 +12,12 @@ export const POOL = {
   FRICTION: 0.985,         // per-tick rolling friction
   STOP: 0.06,              // speed below which a ball is considered stopped
   MAXV: 30,                // max launch speed
+  // Spin / english. Follow (topspin, +y) makes the cue follow through; draw (backspin,
+  // -y) pulls it back after a full hit; side english (x) curves the rebound off a rail.
+  SPIN_FOLLOW: 0.9,        // follow/draw strength imparted to the cue on object contact
+  SPIN_SIDE_BALL: 0.22,    // side english nudge on object contact
+  SPIN_SIDE_RAIL: 0.55,    // side english effect off a cushion
+  SPIN_DECAY: 0.9,         // per-tick spin decay while rolling
 };
 
 // 6 pockets: 4 corners + 2 on the middle of the long rails.
@@ -77,13 +83,15 @@ export function stepBalls(balls){
         if (Math.hypot(b.x - p.x, b.y - p.y) < POOL.POCKET){ b.potted = true; b.vx = 0; b.vy = 0; potted.push(b.n); break; }
       }
     }
-    // cushions
+    // cushions (side english curves the cue's rebound off a rail)
     for (const b of balls){
       if (b.potted) continue;
-      if (b.x < POOL.R){ b.x = POOL.R; b.vx = -b.vx * POOL.REST; cushion = true; }
-      else if (b.x > POOL.W - POOL.R){ b.x = POOL.W - POOL.R; b.vx = -b.vx * POOL.REST; cushion = true; }
-      if (b.y < POOL.R){ b.y = POOL.R; b.vy = -b.vy * POOL.REST; cushion = true; }
-      else if (b.y > POOL.H - POOL.R){ b.y = POOL.H - POOL.R; b.vy = -b.vy * POOL.REST; cushion = true; }
+      const sp = (b.n === 0 && b.spin) ? b.spin : null;
+      const sd = sp ? Math.hypot(b.vx, b.vy) : 0;
+      if (b.x < POOL.R){ b.x = POOL.R; b.vx = -b.vx * POOL.REST; if (sp) b.vy += sp.x * sd * POOL.SPIN_SIDE_RAIL; cushion = true; if (sp) sp.x *= 0.4; }
+      else if (b.x > POOL.W - POOL.R){ b.x = POOL.W - POOL.R; b.vx = -b.vx * POOL.REST; if (sp) b.vy -= sp.x * sd * POOL.SPIN_SIDE_RAIL; cushion = true; if (sp) sp.x *= 0.4; }
+      if (b.y < POOL.R){ b.y = POOL.R; b.vy = -b.vy * POOL.REST; if (sp) b.vx -= sp.x * sd * POOL.SPIN_SIDE_RAIL; cushion = true; if (sp) sp.x *= 0.4; }
+      else if (b.y > POOL.H - POOL.R){ b.y = POOL.H - POOL.R; b.vy = -b.vy * POOL.REST; if (sp) b.vx += sp.x * sd * POOL.SPIN_SIDE_RAIL; cushion = true; if (sp) sp.x *= 0.4; }
     }
     // ball-ball (equal mass elastic) + positional separation
     for (let i = 0; i < balls.length; i++){
@@ -101,6 +109,19 @@ export function stepBalls(balls){
             a.vx += rel * nx; a.vy += rel * ny;
             b.vx -= rel * nx; b.vy -= rel * ny;
             if (firstHit === null && (a.n === 0 || b.n === 0)) firstHit = a.n === 0 ? b.n : a.n;
+            // english: follow/draw + side imparted to the CUE ball on object contact.
+            const cueB = a.n === 0 ? a : b.n === 0 ? b : null;
+            if (cueB && cueB.spin){
+              const objB = cueB === a ? b : a;
+              let tx = objB.x - cueB.x, ty = objB.y - cueB.y;
+              const td = Math.hypot(tx, ty) || 1; tx /= td; ty /= td;   // unit cue→object
+              const impact = -rel;                                       // closing speed
+              cueB.vx += tx * cueB.spin.y * impact * POOL.SPIN_FOLLOW;   // follow(+)/draw(-)
+              cueB.vy += ty * cueB.spin.y * impact * POOL.SPIN_FOLLOW;
+              cueB.vx += -ty * cueB.spin.x * impact * POOL.SPIN_SIDE_BALL;  // side english
+              cueB.vy += tx * cueB.spin.x * impact * POOL.SPIN_SIDE_BALL;
+              cueB.spin.y *= 0.15; cueB.spin.x *= 0.5;                   // follow/draw largely spent on contact
+            }
           }
         }
       }
@@ -110,7 +131,8 @@ export function stepBalls(balls){
   for (const b of balls){
     if (b.potted) continue;
     b.vx *= POOL.FRICTION; b.vy *= POOL.FRICTION;
-    if (Math.hypot(b.vx, b.vy) < POOL.STOP){ b.vx = 0; b.vy = 0; }
+    if (b.spin){ b.spin.x *= POOL.SPIN_DECAY; b.spin.y *= POOL.SPIN_DECAY; }   // english bleeds off as it rolls
+    if (Math.hypot(b.vx, b.vy) < POOL.STOP){ b.vx = 0; b.vy = 0; b.spin = null; }
   }
   return { potted, firstHit, cushion };
 }
@@ -149,13 +171,20 @@ export function resolveShot(balls, shooter, groups, potted, firstHit){
            keepTurn, nextTurn: keepTurn ? shooter : other, respotCue: cuePotted };
 }
 
-// Launch the cue ball toward (angle) with normalised power in [0,1].
-export function shootCue(balls, angle, power){
+// Launch the cue ball toward (angle) with normalised power in [0,1] and optional english
+// spin {x,y} each in [-1,1] (x = side/left-right, y = follow(+)/draw(-)). Spin is opt-in:
+// omit it and the cue behaves exactly as a plain stun shot.
+export function shootCue(balls, angle, power, spin){
   const cue = balls.find(b => b.n === 0);
   if (!cue || cue.potted) return;
   const v = Math.max(0, Math.min(1, power)) * POOL.MAXV;
   cue.vx = Math.cos(angle) * v;
   cue.vy = Math.sin(angle) * v;
+  if (spin && (spin.x || spin.y)){
+    cue.spin = { x: Math.max(-1, Math.min(1, spin.x || 0)), y: Math.max(-1, Math.min(1, spin.y || 0)) };
+  } else {
+    cue.spin = null;
+  }
 }
 
 // Count remaining (un-potted) balls of a group among object balls.

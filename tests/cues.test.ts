@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CUES, cueById, cuePower, cueAim, cueOwned, canBuyCue } from '../src/data/cues.ts';
+import { CUES, cueById, cuePower, cueAim, cueGuide, cueSpin, cueTime, cueReflect, cueStatPct, cueOwned, canBuyCue } from '../src/data/cues.ts';
 
 describe('Pool cues', () => {
   it('are well-formed, start with a free house cue, and improve with price', () => {
@@ -20,6 +20,29 @@ describe('Pool cues', () => {
     expect(cueById('nope').id).toBe('house');
     expect(cuePower('master')).toBe(CUES[3].power);
     expect(cueAim('oak')).toBe(CUES[1].aim);
+  });
+  it('guideline, spin, time and reflect all improve up the cue ladder', () => {
+    for (let i = 1; i < CUES.length; i++) {
+      expect(CUES[i].guide).toBeGreaterThanOrEqual(CUES[i - 1].guide);
+      expect(CUES[i].spin).toBeGreaterThanOrEqual(CUES[i - 1].spin);
+      expect(CUES[i].time).toBeGreaterThanOrEqual(CUES[i - 1].time);
+    }
+    // house has a short line, no reflection; the flagship has the longest + banks off the rail
+    expect(cueReflect('house')).toBe(false);
+    expect(cueReflect('master')).toBe(true);
+    expect(cueGuide('house')).toBeLessThan(cueGuide('frost'));
+    expect(cueSpin('house')).toBeLessThan(cueSpin('frost'));
+    expect(cueSpin('frost')).toBe(1);
+    expect(cueTime('house')).toBe(0);
+    expect(cueTime('frost')).toBeGreaterThan(0);
+  });
+  it('cueStatPct normalises a stat across the range (house low, flagship 100)', () => {
+    expect(cueStatPct('guide', 'house')).toBe(0);
+    expect(cueStatPct('guide', 'frost')).toBe(100);
+    expect(cueStatPct('power', 'frost')).toBe(100);
+    const mid = cueStatPct('guide', 'ash');
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(100);
   });
   it('ownership + affordability', () => {
     expect(cueOwned([], 'house')).toBe(true);        // house is always owned

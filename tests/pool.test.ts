@@ -71,6 +71,54 @@ describe('8-ball pool — physics', () => {
     shootCue(balls, 0, 5);                                   // over-power clamps to 1
     expect(cue.vx).toBeCloseTo(POOL.MAXV);
   });
+  it('a stun shot (no spin) nearly stops the cue on a full head-on hit', () => {
+    const balls = [
+      { n: 0, x: 100, y: 150, vx: 8, vy: 0, potted: false },
+      { n: 1, x: 100 + POOL.R * 2 + 0.5, y: 150, vx: 0, vy: 0, potted: false },
+    ];
+    for (let i = 0; i < 8; i++) stepBalls(balls);
+    expect(Math.abs(balls[0].vx)).toBeLessThan(1.5);            // cue killed most of its speed
+    expect(balls[1].vx).toBeGreaterThan(2);                     // object driven forward
+  });
+  it('draw (backspin) pulls the cue BACK after a full head-on hit', () => {
+    const balls = [
+      { n: 0, x: 100, y: 150, vx: 8, vy: 0, potted: false },
+      { n: 1, x: 100 + POOL.R * 2 + 0.5, y: 150, vx: 0, vy: 0, potted: false },
+    ];
+    shootCue(balls, 0, 0);                                      // reset velocities via helper, then set manually
+    balls[0].vx = 8; balls[0].vy = 0; balls[0].spin = { x: 0, y: -1 };
+    for (let i = 0; i < 10; i++) stepBalls(balls);
+    expect(balls[0].vx).toBeLessThan(0);                        // cue reversed (drew back)
+    expect(balls[1].vx).toBeGreaterThan(0);                     // object still went forward
+  });
+  it('follow (topspin) carries the cue FORWARD after contact', () => {
+    const stun = [
+      { n: 0, x: 100, y: 150, vx: 8, vy: 0, potted: false },
+      { n: 1, x: 100 + POOL.R * 2 + 0.5, y: 150, vx: 0, vy: 0, potted: false },
+    ];
+    const follow = [
+      { n: 0, x: 100, y: 150, vx: 8, vy: 0, potted: false, spin: { x: 0, y: 1 } },
+      { n: 1, x: 100 + POOL.R * 2 + 0.5, y: 150, vx: 0, vy: 0, potted: false },
+    ];
+    for (let i = 0; i < 6; i++){ stepBalls(stun); stepBalls(follow); }
+    expect(follow[0].vx).toBeGreaterThan(stun[0].vx);           // follow keeps more forward speed than a stun
+  });
+  it('shootCue stores clamped english and clears it when no spin is given', () => {
+    const balls = rackBalls();
+    shootCue(balls, 0, 1, { x: 5, y: -5 });                    // out-of-range clamps to [-1,1]
+    const cue = balls.find(b => b.n === 0);
+    expect(cue.spin).toEqual({ x: 1, y: -1 });
+    shootCue(balls, 0, 1);                                      // no spin → cleared
+    expect(cue.spin).toBeNull();
+  });
+  it('spin never affects object balls, only the cue', () => {
+    const balls = [
+      { n: 0, x: 100, y: 150, vx: 6, vy: 0, potted: false, spin: { x: 1, y: 1 } },
+      { n: 5, x: 200, y: 150, vx: 0, vy: 0, potted: false },
+    ];
+    for (let i = 0; i < 3; i++) stepBalls(balls);
+    expect(balls[1].spin).toBeFalsy();                          // object ball never gains english
+  });
   it('remaining counts un-potted balls of a group', () => {
     const balls = rackBalls();
     expect(remaining(balls, 'solid')).toBe(7);
