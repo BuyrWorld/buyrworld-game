@@ -16,6 +16,12 @@ const SX = 1.4;
 import { nightAlpha, lampGlow, isNight, skyTint, gameHour, DAY_DURATION_MS } from './world/daynight.ts';
 import { pixelScale } from './world/renderer.ts';
 import { DEFAULT_APPEARANCE, SKIN_TONES, HAIR_COLOURS, HAIR_STYLE_LABELS, SHIRT_COLOURS, TROUSER_COLOURS, FACIAL_HAIR_STYLES, EYE_COLOURS, JACKET_COLOURS, SHOE_COLOURS, ACCESSORY_STYLES, SCARF_COLOURS, HAT_STYLES, HAT_COLOURS } from './player/customisation.ts';
+// Character Creator Pack v1 — modular layered character (creator + front-facing portraits).
+import { DEFAULT_APPEARANCE_V2, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS, OPTIONAL_CATEGORIES,
+  applyPreset, randomAppearanceV2, resolveCompatibility, availableOptions, labelFor, colorHex,
+  type CharacterAppearanceV2, type LayerCategory } from './player/characterCreator/characterPack.ts';
+import { LayeredCharacterRenderer } from './player/characterCreator/layeredRenderer.ts';
+import { loadAppearance, migrateLegacyAppearance } from './player/characterCreator/migration.ts';
 import { VILLAGERS } from './data/villagers.ts';
 import { HOME_INTERIORS, DEFAULT_THEME, BED_CONFIG, buildLayout, homeCollisionRects } from './data/homeInteriors.ts';
 import { PUBLIC_COLS, ROOM_DIMS } from './data/interiorCollision.ts';
@@ -10972,14 +10978,33 @@ function _drawTitlePreview(){
   // sun
   ctx2.fillStyle="#ffd666"; ctx2.beginPath(); ctx2.arc(W2*0.82,H2*0.18,14,0,7); ctx2.fill();
   ctx2.fillStyle="rgba(255,214,102,.3)"; ctx2.beginPath(); ctx2.arc(W2*0.82,H2*0.18,22,0,7); ctx2.fill();
-  // small flowers
-  for(let _fi=0;_fi<4;_fi++){ ctx2.fillStyle=["#e84060","#ffd666","#f86040","#6fb7ff"][_fi]; ctx2.beginPath(); ctx2.arc(16+_fi*28,H2*0.74,4,0,7); ctx2.fill(); }
-  // player character — zooms to the face for head-detail steps, walks full-body otherwise
-  const _face = _wizFocus === 'face';
-  const _scale = _face ? 9 : 4.7;
-  const _cx = W2/2;
-  const _cy = _face ? Math.round(H2*0.40 + 11*_scale) : Math.round(H2*0.70);
-  drawPerson(ctx2, _cx, _cy, plHair(), plShirt(), t2, _rmPrev ? false : !_face, 1, null, "down", plSkin(), plTrousers(), null, plGender()==='female', _scale, plHat(), plHatColor(), {...plOpts(), stride:2.4});
+  // ---- Character Creator Pack v1 preview -------------------------------------------
+  // The layered composite replaces the old procedural drawPerson preview entirely. It is
+  // composed only when a cosmetic changes (see _ccRepaint) and blitted here each frame.
+  //
+  // A studio backdrop, not the old grass field: this is painted 2.5D art on a pedestal.
+  ctx2.fillStyle = "#141122"; ctx2.fillRect(0, 0, W2, H2);
+  const _bg = ctx2.createRadialGradient(W2/2, H2*0.42, 10, W2/2, H2*0.42, W2*0.75);
+  _bg.addColorStop(0, "rgba(53,214,193,.16)");
+  _bg.addColorStop(1, "rgba(10,8,18,0)");
+  ctx2.fillStyle = _bg; ctx2.fillRect(0, 0, W2, H2);
+  // floor line + soft contact shadow so the character is standing, not floating
+  const _floorY = Math.round(H2 * 0.94);
+  ctx2.fillStyle = "rgba(255,255,255,.05)"; ctx2.fillRect(0, _floorY, W2, H2 - _floorY);
+  ctx2.fillStyle = "rgba(0,0,0,.34)";
+  ctx2.beginPath(); ctx2.ellipse(W2/2, _floorY, W2*0.20, H2*0.014, 0, 0, 7); ctx2.fill();
+
+  if (_ccComposite){
+    // Face tabs zoom to the head; body tabs frame the whole character. Both keep the
+    // feet anchor honest — the zoom only changes scale and the visible window.
+    const _face = _wizFocus === 'face';
+    const _height = _face ? Math.round(H2 * 2.35) : Math.round(H2 * 0.92);
+    const _feetY  = _face ? Math.round(_floorY + H2 * 1.30) : _floorY;
+    ctx2.save();
+    ctx2.beginPath(); ctx2.rect(0, 0, W2, H2); ctx2.clip();
+    CC_RENDERER.drawComposite(ctx2, _ccComposite, Math.round(W2/2), _feetY, _height);
+    ctx2.restore();
+  }
   _titlePreviewRaf = requestAnimationFrame(_drawTitlePreview);
 }
 // Build a fully random appearance for Quick Start (fields match the wizard).
@@ -11002,6 +11027,80 @@ function randomAppearance(){
   ap.hat        = pick(HAT_STYLES).v;
   ap.hatColor   = pick(HAT_COLOURS).v;
   return ap;
+}
+// ---- Character Creator Pack v1: layered preview + legacy bridge -----------------------
+// One renderer instance for the whole session; it caches decoded PNGs, tinted layers and
+// composed characters, so changing a cosmetic re-composes once rather than per frame.
+const CC_RENDERER = new LayeredCharacterRenderer();
+let _ccPreloaded = false;
+// The composite currently on screen. Kept so the preview loop can draw every frame
+// without awaiting, and so a slow load never leaves a blank pedestal.
+let _ccComposite: HTMLCanvasElement | null = null;
+
+/**
+ * Re-compose the preview for the current appearance. Async, and guarded by the renderer's
+ * generation counter — if the player clicks three options quickly, only the newest result
+ * is ever shown. Colour/asset changes call this; the draw loop just blits the result.
+ */
+function _ccRepaint(){
+  const appearance = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : DEFAULT_APPEARANCE_V2;
+  const ready = CC_RENDERER.peek(appearance);
+  if (ready){ _ccComposite = ready; _ccSetLoading(false); return; }
+  if (!_ccComposite) _ccSetLoading(true);         // only show "loading" before the first paint
+  CC_RENDERER.composite(appearance).then(result => {
+    if (result) _ccComposite = result;            // null = superseded by a newer selection
+    // Clear the overlay as soon as there is ANYTHING to show. Returning early on a
+    // superseded result would leave "Loading…" up permanently if the newest request had
+    // already settled from cache.
+    if (_ccComposite) _ccSetLoading(false);
+  }).catch(()=>{ _ccSetLoading(false); });
+}
+function _ccSetLoading(on: boolean){
+  const el = document.getElementById('cc-loading');
+  if (!el) return;
+  if (on) el.removeAttribute('hidden'); else el.setAttribute('hidden', '');
+}
+/**
+ * Mirror the modular appearance onto the LEGACY appearance record.
+ *
+ * This is the v1/v2 boundary. The overworld character is still the procedural drawPerson
+ * sprite (the pack has no directional walk frames — see docs/character-creator.md), so the
+ * player's modular choices are approximated onto the old fields to keep the world character
+ * recognisably theirs. When Animation Pack v2 lands this bridge is deleted, not extended.
+ */
+function _ccSyncLegacy(){
+  const v2 = S.appearanceV2;
+  if (!v2 || v2.version !== 2 || !S.appearance) return;
+  S.appearance.skin     = colorHex('skin', v2.skinColor);
+  S.appearance.hair     = colorHex('hair', v2.hairColor);
+  S.appearance.shirt    = colorHex('fabric', v2.topColor);
+  S.appearance.trousers = colorHex('fabric', v2.bottomColor);
+  S.appearance.jacket   = v2.outerwear ? colorHex('fabric', v2.outerwearColor) : '';
+  // Map the modular hairstyle back onto the nearest legacy style index.
+  const LEGACY_STYLE: Record<string, number> = {
+    hair_shoulder_straight:0, hair_long_wavy:1, hair_tight_curls:2, hair_high_bun:3,
+    hair_ponytail:4, hair_short_crop:5, hair_buzz:5, hair_asymmetric_sweep:6,
+    hair_side_part:6, hair_undercut:5, hair_textured_quiff:6, hair_bob:0,
+    hair_afro:7, hair_box_braids:7, hair_locs:7, hair_mohawk:5,
+  };
+  S.appearance.hairStyle = LEGACY_STYLE[v2.hair] ?? 0;
+  const LEGACY_FACIAL: Record<string, string> = {
+    face_stubble:'stubble', face_short_beard:'short', face_boxed_beard:'short',
+    face_chinstrap:'short', face_goatee:'short', face_moustache:'stubble',
+    face_full_beard:'full', face_long_beard:'full',
+  };
+  S.appearance.facialHair = (v2.facial && LEGACY_FACIAL[v2.facial]) || 'none';
+  const LEGACY_HAT: Record<string, string> = {
+    hat_flat_cap:'flat_cap', hat_newsboy:'flat_cap', hat_beanie:'beanie',
+    hat_trapper:'beanie', hat_sun:'sun_hat', hat_bucket:'sun_hat', hat_fedora:'sun_hat',
+  };
+  S.appearance.hat = (v2.headwear && LEGACY_HAT[v2.headwear]) || 'none';
+  const LEGACY_ACC: Record<string, string> = {
+    acc_square_glasses:'glasses', acc_round_glasses:'glasses', acc_aviators:'glasses',
+    acc_sunglasses:'glasses', acc_stud_earrings:'earrings', acc_hoop_earrings:'earrings',
+    acc_scarf:'scarf',
+  };
+  S.appearance.accessory = (v2.accessory && LEGACY_ACC[v2.accessory]) || 'none';
 }
 // Give keyboard focus to the game so WASD/arrows work immediately after starting.
 function focusGameInput(){
@@ -11026,10 +11125,20 @@ function showTitle(){
     if (_twEl) _twEl.textContent = _tagline.slice(0, _twIdx);
     if (_twIdx >= _tagline.length){ clearInterval(_twIv); }  // START is shown by the wizard's final step
   }, 38);
-  // character preview canvas
+  // character preview canvas + the modular pack's layers for the current character
+  if (!S.appearanceV2 || S.appearanceV2.version !== 2) S.appearanceV2 = Object.assign({}, DEFAULT_APPEARANCE_V2);
+  if (!_ccPreloaded){
+    _ccPreloaded = true;
+    _ccSetLoading(true);
+    CC_RENDERER.preload(S.appearanceV2).then(()=>_ccRepaint()).catch(()=>_ccSetLoading(false));
+  }
+  _ccRepaint();
   cancelAnimationFrame(_titlePreviewRaf);
   _drawTitlePreview();
-  // ---- Character-creation wizard (one step at a time) ----
+  // ---- Character creator (Character Creator Pack v1) ----
+  // Category tabs, not a scrolling wall: one category is active at a time, its options are
+  // a fixed grid page, and the layered preview stays visible throughout. Every selection
+  // goes through resolveCompatibility() so an invalid combination can never be committed.
   const _input   = document.getElementById("name-input") as HTMLInputElement;
   const _errEl   = document.getElementById("name-err") as HTMLElement;
   const _nameBlk = document.getElementById("wiz-name") as HTMLElement;
@@ -11039,121 +11148,178 @@ function showTitle(){
   const _dotsEl  = document.getElementById("wiz-dots") as HTMLElement;
   const _backBtn = document.getElementById("wiz-back") as HTMLButtonElement;
   const _nextBtn = document.getElementById("wiz-next") as HTMLButtonElement;
-  const _progEl  = document.getElementById("wiz-progress") as HTMLElement;
+  const _tabsEl  = document.getElementById("cc-tabs") as HTMLElement;
+  const _noteEl  = document.getElementById("cc-note") as HTMLElement;
+  const _prevOpt = document.getElementById("cc-prev") as HTMLButtonElement;
+  const _nextOpt = document.getElementById("cc-next") as HTMLButtonElement;
   const _pvName  = document.getElementById("cc-pv-name") as HTMLElement;
   const _panelEl = document.querySelector(".cc-panel") as HTMLElement;
-  const STEP_LABELS = ['Appearance', 'Background', 'Start Life'];
 
-  const _swHtml  = (arr, field, ap) => `<div class="cust-swatches">${arr.map(c=>`<button class="swatch${ap[field]===c.v?' sel':''}" style="background:${c.v||'rgba(120,90,60,.25)'}" data-cf="${field}" data-cv="${c.v}" title="${c.label}"></button>`).join('')}</div>`;
-  const _txtHtml = (arr, field, ap) => `<div class="cust-swatches" style="flex-wrap:wrap;gap:5px">${arr.map(c=>`<button class="swatch-txt${ap[field]==c.v?' sel':''}" data-cf="${field}" data-cv="${c.v}">${c.label}</button>`).join('')}</div>`;
-  const _field = (label, inner) => `<div class="cc-field"><div class="cc-field-label">${label}</div>${inner}</div>`;
-
-  // 3-step console wizard: Appearance → Background → Starting Life. Same appearance
-  // data/handlers as before; only the presentation and grouping changed.
-  const _screens: any[] = [
-    { id:'appearance', label:'Appearance', focus:'face', build:(ap)=> `<div class="cc-fields">`
-      + _field('Body type', `<div class="cust-swatches"><button class="swatch-txt${ap.gender==='male'?' sel':''}" data-cf="gender" data-cv="male" aria-label="Male body">♂ Male</button><button class="swatch-txt${ap.gender==='female'?' sel':''}" data-cf="gender" data-cv="female" aria-label="Female body">♀ Female</button></div>`)
-      + _field('Skin tone',   _swHtml(SKIN_TONES,'skin',ap))
-      + _field('Hair style',  _txtHtml(HAIR_STYLE_LABELS,'hairStyle',ap))
-      + _field('Hair colour', _swHtml(HAIR_COLOURS,'hair',ap))
-      + _field('Eye colour',  _swHtml(EYE_COLOURS,'eyeColor',ap))
-      + (ap.gender!=='female' ? _field('Facial hair', _txtHtml(FACIAL_HAIR_STYLES,'facialHair',ap)) : '')
-      + `</div>` },
-    { id:'background', label:'Background', focus:'body', build:(ap)=> `<div class="cc-fields">`
-      + _field('Shirt',    _swHtml(SHIRT_COLOURS,'shirt',ap))
-      + _field('Jacket',   _swHtml(JACKET_COLOURS,'jacket',ap))
-      + _field('Trousers', _swHtml(TROUSER_COLOURS,'trousers',ap))
-      + _field('Shoes',    _swHtml(SHOE_COLOURS,'shoes',ap))
-      + _field('Accessory',_txtHtml(ACCESSORY_STYLES,'accessory',ap) + (ap.accessory==='scarf' ? _swHtml(SCARF_COLOURS,'scarfColor',ap) : ''))
-      + _field('Hat',      _txtHtml(HAT_STYLES,'hat',ap) + ((ap.hat&&ap.hat!=='none') ? _swHtml(HAT_COLOURS,'hatColor',ap) : ''))
-      + `</div>` },
-    { id:'startlife', label:'Starting Life', focus:'body', confirm:true },
+  // Tabs are data, not markup: each is either an asset category, the colour page or presets.
+  // Nothing here hard-codes an item's position or offset — those come from the manifest.
+  const CC_TABS: { id: string; label: string; kind: 'assets'|'colours'|'presets'; category?: LayerCategory; face?: boolean }[] = [
+    { id:'body',      label:'Body',       kind:'assets', category:'body' },
+    { id:'facial',    label:'Face',       kind:'assets', category:'facial', face:true },
+    { id:'hair',      label:'Hair',       kind:'assets', category:'hair', face:true },
+    { id:'top',       label:'Tops',       kind:'assets', category:'top' },
+    { id:'bottom',    label:'Bottoms',    kind:'assets', category:'bottom' },
+    { id:'shoes',     label:'Footwear',   kind:'assets', category:'shoes' },
+    { id:'outerwear', label:'Outerwear',  kind:'assets', category:'outerwear' },
+    { id:'headwear',  label:'Headwear',   kind:'assets', category:'headwear', face:true },
+    { id:'accessory', label:'Accessories',kind:'assets', category:'accessory' },
+    { id:'colours',   label:'Colours',    kind:'colours' },
+    { id:'presets',   label:'Presets',    kind:'presets' },
   ];
-  let _wizStep = 0;
+  let _ccTab = 0;
+  // Remember the grid page per category, so returning to a tab keeps your place.
+  const _ccPage: Record<string, number> = {};
+  const CC_PER_PAGE = 8;
 
-  function _renderWizard(){
-    _wizStep = Math.max(0, Math.min(_wizStep, _screens.length-1));
-    const scr = _screens[_wizStep];
-    const ap = S.appearance;
-    _wizFocus = scr.focus;
-    _stepLbl.textContent = scr.label;
-    _stepCnt.textContent = `Step ${_wizStep+1} of ${_screens.length}`;
-    // ---- named-step progress bar ----
-    if (_progEl){
-      _progEl.innerHTML = _screens.map((s,i)=>{
-        const cls = i < _wizStep ? 'done' : i === _wizStep ? 'on' : '';
-        const node = i < _wizStep ? '✓' : i === _wizStep ? '●' : '○';
-        const conn = i > 0 ? `<span class="cc-conn ${i <= _wizStep ? 'done' : ''}"></span>` : '';
-        return conn + `<button class="cc-step ${cls}" data-step="${i}" ${i > _wizStep ? 'disabled' : ''}><span class="cc-node">${node}</span><span class="cc-slabel">${STEP_LABELS[i]}</span></button>`;
-      }).join('');
-      _progEl.querySelectorAll('[data-step]').forEach(b=>(b as HTMLElement).onclick=()=>{ const t=+(b as HTMLElement).dataset.step!; if (t <= _wizStep){ _wizStep = t; _renderWizard(); } });
-    }
-    // ---- panel content ----
-    if (scr.confirm){
-      const nm = esc(_input.value.trim() || 'Founder');
-      const _stCur = (S.settings && S.settings.soundtrack === 'chiptune') ? 'chiptune' : 'frosty';
-      const _sBtn = (v,label,desc) => `<button class="cc-sound-btn ${_stCur===v?'sel':''}" data-st-mode="${v}" type="button"><b>${label}</b><span>${desc}</span></button>`;
-      _optsEl.innerHTML = `<div class="cc-card">
-          <div class="cc-rule"></div>
-          <div class="cc-cname">${nm}</div>
-          <div class="cc-ctitle">Future Entrepreneur</div>
-          <div class="cc-cmeta">
-            <span class="m">📍 <b>Featherstone Valley</b></span>
-            <span class="m">Age <b>18</b></span>
-            <span class="m">Reputation <b>Neutral</b></span>
-          </div>
-          <div class="cc-rule bottom"></div>
-          <div class="cc-sound">
-            <div class="cc-sound-lab">🎵 Soundtrack <span style="text-transform:none;color:var(--dim)">— change any time in Settings</span></div>
-            <div class="cc-sound-row">${_sBtn('frosty','Frosty Original','The loaded soundtrack')}${_sBtn('chiptune','Classic Chiptune','Retro built-in tunes')}</div>
-          </div>
-        </div>`;
-      _nameBlk.style.display='none';
-      _optsEl.querySelectorAll('[data-st-mode]').forEach(b=>(b as HTMLElement).onclick=()=>{
-        if(!S.settings) S.settings = Object.assign({}, DEFAULT_SETTINGS);
-        S.settings.soundtrack = (b as HTMLElement).dataset.stMode === 'chiptune' ? 'chiptune' : 'frosty';
-        save();
-        if (MUSIC.unlocked && S.settings.music){ MUSIC.stop(); updateMusicZone(); MUSIC.setVol(volLevel()); }
-        _renderWizard();
-      });
-    } else {
-      _optsEl.innerHTML = scr.build(ap);
-      _nameBlk.style.display = scr.id==='appearance' ? '' : 'none';
-    }
-    // ---- live preview name ----
-    if (_pvName) _pvName.textContent = (_input.value.trim() || 'Founder');
-    // ---- footer nav ----
-    _dotsEl.innerHTML = '';
-    _backBtn.style.visibility = _wizStep===0 ? 'hidden' : 'visible';
-    const _last = _wizStep === _screens.length-1;
-    _nextBtn.style.display = _last ? 'none' : '';
-    _btnStart.style.display = _last ? '' : 'none';
-    _btnStart.textContent = 'Start Life ▶';
-    // ---- wire controls ----
-    _optsEl.querySelectorAll("[data-cf]").forEach(b=>{
-      (b as HTMLElement).onclick = ()=>{
-        const _f=(b as HTMLElement).dataset.cf!, _v=(b as HTMLElement).dataset.cv!;
-        S.appearance[_f] = _f==='hairStyle' ? parseInt(_v) : _v;
-        _renderWizard();
-      };
+  const _ccAppearance = (): CharacterAppearanceV2 => {
+    if (!S.appearanceV2 || S.appearanceV2.version !== 2) S.appearanceV2 = Object.assign({}, DEFAULT_APPEARANCE_V2);
+    return S.appearanceV2;
+  };
+  // Apply a change, resolve compatibility, surface any explanation, repaint.
+  const _ccSet = (patch: Partial<CharacterAppearanceV2>) => {
+    const { appearance, notes } = resolveCompatibility({ ..._ccAppearance(), ...patch } as CharacterAppearanceV2);
+    S.appearanceV2 = appearance;
+    _ccSyncLegacy();
+    _noteEl.textContent = notes.length ? notes[0].message : '';
+    _renderCreator();
+  };
+
+  function _renderCreator(){
+    _ccTab = Math.max(0, Math.min(_ccTab, CC_TABS.length-1));
+    const tab = CC_TABS[_ccTab];
+    const ap = _ccAppearance();
+    _wizFocus = tab.face ? 'face' : 'body';
+
+    // ---- tab strip ----
+    _tabsEl.innerHTML = CC_TABS.map((t,i)=>
+      `<button class="cc-tab" role="tab" data-cc-tab="${i}" aria-selected="${i===_ccTab}" ${i===_ccTab?'data-gpfocus':''}>${t.label}</button>`
+    ).join('');
+    _tabsEl.querySelectorAll('[data-cc-tab]').forEach(b=>(b as HTMLElement).onclick=()=>{
+      _ccTab = +(b as HTMLElement).dataset.ccTab!; _noteEl.textContent=''; _renderCreator();
     });
-    // ---- animated step entry ----
+    // The strip wraps rather than scrolls, so every tab is always on screen; nudge the
+    // active one into view only if a narrow layout has clipped it.
+    const _activeTab = _tabsEl.querySelector('[aria-selected="true"]') as HTMLElement;
+    if (_activeTab) _activeTab.scrollIntoView({ block:'nearest', inline:'nearest' });
+
+    _stepLbl.textContent = tab.label;
+
+    // ---- panel body ----
+    if (tab.kind === 'assets'){
+      const category = tab.category!;
+      const options = availableOptions(category, ap);
+      const current = ap[category as keyof CharacterAppearanceV2] as string | null;
+      const currentIndex = Math.max(0, options.indexOf(current));
+      // Page containing the current selection, unless the player has paged away.
+      if (_ccPage[tab.id] === undefined) _ccPage[tab.id] = Math.floor(currentIndex / CC_PER_PAGE);
+      const pageCount = Math.max(1, Math.ceil(options.length / CC_PER_PAGE));
+      const page = Math.max(0, Math.min(_ccPage[tab.id], pageCount-1));
+      _ccPage[tab.id] = page;
+      const slice = options.slice(page*CC_PER_PAGE, page*CC_PER_PAGE + CC_PER_PAGE);
+
+      _optsEl.innerHTML = `<div class="cc-grid">${slice.map(id=>{
+        const sel = id === current;
+        const label = id === null ? 'None' : esc(labelFor(id));
+        return `<button class="cc-opt${sel?' sel':''}${id===null?' none':''}" data-cc-opt="${id===null?'':id}" data-cc-null="${id===null?1:0}" aria-pressed="${sel}">${label}</button>`;
+      }).join('')}</div>`;
+      _stepCnt.textContent = `${currentIndex+1} / ${options.length}`;
+      _optsEl.querySelectorAll('[data-cc-opt]').forEach(b=>(b as HTMLElement).onclick=()=>{
+        const el = b as HTMLElement;
+        const value = el.dataset.ccNull === '1' ? null : el.dataset.ccOpt!;
+        _ccSet({ [category]: value } as Partial<CharacterAppearanceV2>);
+      });
+      // prev/next step through the options themselves (controller-friendly)
+      const _step = (delta: number) => {
+        const next = options[(currentIndex + delta + options.length) % options.length];
+        _ccPage[tab.id] = Math.floor(Math.max(0, options.indexOf(next)) / CC_PER_PAGE);
+        _ccSet({ [category]: next } as Partial<CharacterAppearanceV2>);
+      };
+      _prevOpt.style.display = _nextOpt.style.display = '';
+      _prevOpt.onclick = ()=>_step(-1);
+      _nextOpt.onclick = ()=>_step(1);
+
+    } else if (tab.kind === 'colours'){
+      // Every colour field the pack tints, each from its declared palette.
+      _optsEl.innerHTML = COLOR_FIELDS.map(({field,kind,label})=>
+        `<div class="cc-colour-group"><div class="cc-field-label">${label}</div><div class="cc-swatches">${
+          PALETTES[kind].map(c=>{
+            const sel = ap[field] === c.id;
+            return `<button class="cc-sw${sel?' sel':''}" style="background:${c.value}" data-cc-colour="${field}" data-cc-cv="${c.id}" title="${esc(c.label)}" aria-label="${esc(label)} ${esc(c.label)}" aria-pressed="${sel}"></button>`;
+          }).join('')
+        }</div></div>`
+      ).join('');
+      _stepCnt.textContent = `${COLOR_FIELDS.length} colour sets`;
+      _optsEl.querySelectorAll('[data-cc-colour]').forEach(b=>(b as HTMLElement).onclick=()=>{
+        const el = b as HTMLElement;
+        _ccSet({ [el.dataset.ccColour!]: el.dataset.ccCv! } as Partial<CharacterAppearanceV2>);
+      });
+      _prevOpt.style.display = _nextOpt.style.display = 'none';
+
+    } else {
+      // Presets — always resolve to installed asset IDs (applyPreset validates).
+      if (_ccPage.presets === undefined) _ccPage.presets = 0;
+      const pageCount = Math.max(1, Math.ceil(PRESETS.length / CC_PER_PAGE));
+      const page = Math.max(0, Math.min(_ccPage.presets, pageCount-1));
+      _ccPage.presets = page;
+      const slice = PRESETS.slice(page*CC_PER_PAGE, page*CC_PER_PAGE + CC_PER_PAGE);
+      _optsEl.innerHTML = `<div class="cc-grid">${slice.map(p=>
+        `<button class="cc-opt" data-cc-preset="${p.id}">${esc(p.label)}</button>`).join('')}</div>`;
+      _stepCnt.textContent = `${PRESETS.length} presets`;
+      _optsEl.querySelectorAll('[data-cc-preset]').forEach(b=>(b as HTMLElement).onclick=()=>{
+        S.appearanceV2 = applyPreset((b as HTMLElement).dataset.ccPreset!);
+        _ccSyncLegacy();
+        _noteEl.textContent = '';
+        _ccRepaint();
+        _renderCreator();
+      });
+      _prevOpt.style.display = _nextOpt.style.display = pageCount > 1 ? '' : 'none';
+      _prevOpt.onclick = ()=>{ _ccPage.presets = (page - 1 + pageCount) % pageCount; _renderCreator(); };
+      _nextOpt.onclick = ()=>{ _ccPage.presets = (page + 1) % pageCount; _renderCreator(); };
+    }
+
+    // paging arrows for asset grids that span more than one page
+    if (tab.kind === 'assets'){
+      const options = availableOptions(tab.category!, ap);
+      if (options.length > CC_PER_PAGE){
+        const pageCount = Math.ceil(options.length / CC_PER_PAGE);
+        _dotsEl.style.display = '';
+        _dotsEl.innerHTML = Array.from({length:pageCount}, (_,i)=>
+          `<button class="cc-arrow" data-cc-page="${i}" style="${i===_ccPage[tab.id]?'border-color:var(--cyan);color:#eaf8ff':''}">${i+1}</button>`).join('');
+        _dotsEl.querySelectorAll('[data-cc-page]').forEach(b=>(b as HTMLElement).onclick=()=>{
+          _ccPage[tab.id] = +(b as HTMLElement).dataset.ccPage!; _renderCreator();
+        });
+      } else { _dotsEl.style.display='none'; _dotsEl.innerHTML=''; }
+    } else { _dotsEl.style.display='none'; _dotsEl.innerHTML=''; }
+
+    // ---- live preview name + repaint ----
+    if (_pvName) _pvName.textContent = (_input.value.trim() || 'Founder');
+    _ccRepaint();
+    // ---- footer: Back steps categories; Start is always available ----
+    _backBtn.style.visibility = _ccTab === 0 ? 'hidden' : 'visible';
+    _nextBtn.style.display = 'none';
+    _btnStart.style.display = '';
+    _btnStart.textContent = 'Start Life ▶';
     if (_panelEl){ _panelEl.classList.remove('stepin'); void _panelEl.offsetWidth; _panelEl.classList.add('stepin'); }
-    if (scr.id==='appearance') setTimeout(()=>{ try{ if(!_input.value) _input.focus(); }catch(e){} }, 30);
   }
-  // Randomise / Reset tools live beside the preview (persist across steps).
+
+  // Randomise / Reset / Presets live beside the preview and persist across categories.
   const _rndBtn = document.querySelector('[data-wiz-random]') as HTMLElement;
   const _rstBtn = document.querySelector('[data-wiz-reset]') as HTMLElement;
-  if (_rndBtn) _rndBtn.onclick = ()=>{ S.appearance = randomAppearance(); _renderWizard(); };
-  if (_rstBtn) _rstBtn.onclick = ()=>{ S.appearance = Object.assign({}, DEFAULT_APPEARANCE); _renderWizard(); };
+  if (_rndBtn) _rndBtn.onclick = ()=>{ S.appearanceV2 = randomAppearanceV2(); _ccSyncLegacy(); _noteEl.textContent=''; _ccRepaint(); _renderCreator(); };
+  if (_rstBtn) _rstBtn.onclick = ()=>{ S.appearanceV2 = Object.assign({}, DEFAULT_APPEARANCE_V2); _ccSyncLegacy(); _noteEl.textContent=''; _ccRepaint(); _renderCreator(); };
   if (_input) _input.oninput = ()=>{ if (_pvName) _pvName.textContent = _input.value.trim() || 'Founder'; };
-  _backBtn.onclick = ()=>{ if(_wizStep>0){ _wizStep--; _renderWizard(); } };
-  _nextBtn.onclick = ()=>{
-    // moving off the Identity screen validates the name so Confirm can trust it
-    if (_wizStep===0){ const _r=cleanName(_input.value); if(!_r.ok){ _errEl.style.display='block'; _input.focus(); return; } _errEl.style.display='none'; }
-    if(_wizStep < _screens.length-1){ _wizStep++; _renderWizard(); }
+  _backBtn.onclick = ()=>{ if(_ccTab>0){ _ccTab--; _noteEl.textContent=''; _renderCreator(); } };
+  _nextBtn.onclick = ()=>{ if(_ccTab < CC_TABS.length-1){ _ccTab++; _noteEl.textContent=''; _renderCreator(); } };
+  // L/R shoulder + left/right arrows move between categories (controller + keyboard).
+  (window as any)._ccCycleTab = (dir: number) => {
+    _ccTab = (_ccTab + dir + CC_TABS.length) % CC_TABS.length;
+    _noteEl.textContent=''; _renderCreator();
   };
-  _renderWizard();
+  _renderCreator();
 
   document.getElementById("btn-preview").onclick = () => { MUSIC.unlocked = true; MUSIC.play("title"); };
   // shared launch — validated name in, game begins. Used by START and Quick Start.
@@ -11195,12 +11361,14 @@ function showTitle(){
   const _btnQuick = document.getElementById("btn-quick") as HTMLButtonElement;
   if (_btnQuick) _btnQuick.onclick = () => {
     S.appearance = randomAppearance();
+    S.appearanceV2 = randomAppearanceV2();   // Quick Start rolls a valid modular character too
     const _r = cleanName(_input.value);
     const _n = _r.ok ? _r.name : "Founder";   // Quick Start: a sensible default if blank
     toast(`⚡ Quick start! Welcome, ${_n}.`);
     _launch(_n, 500);
   };
-  _input.onkeydown = e => { if (e.key==="Enter"){ e.preventDefault(); if (_wizStep < _screens.length-1) _nextBtn.click(); else _btnStart.click(); } };
+  // Enter from the name field starts the game — the creator has no step order to advance.
+  _input.onkeydown = e => { if (e.key==="Enter"){ e.preventDefault(); _btnStart.click(); } };
   const box = tEl.querySelector(".box") as HTMLElement;
   tEl.onmousemove = (e) => {
     const r = tEl.getBoundingClientRect();
@@ -11322,6 +11490,10 @@ function freshState(){
     contractRep:{},
     tab:"village",
     appearance: Object.assign({}, DEFAULT_APPEARANCE),
+    // Character Creator Pack v1: the modular appearance. `appearance` (legacy) is kept in
+    // step with it so the procedural overworld character keeps rendering until Animation
+    // Pack v2 lands — see docs/character-creator.md.
+    appearanceV2: Object.assign({}, DEFAULT_APPEARANCE_V2),
     worldEvent: null, nextEventAt: Date.now() + 3*60*1000,
     caffBuff: 0,
     mealBuff: null,
@@ -11577,6 +11749,11 @@ function load(){
       if (!("trades" in S.counters)) S.counters.trades = 0;
       if (typeof S.playerName !== "string") S.playerName = "";
       if (!parsed.appearance) S.appearance = Object.assign({}, DEFAULT_APPEARANCE);
+      // Character Creator Pack v1 migration. loadAppearance() accepts a v2 record, a
+      // legacy record or junk and always returns something renderable, validating every
+      // asset ID against the installed pack. The legacy `appearance` object is left
+      // untouched: the overworld character still draws from it until Animation Pack v2.
+      S.appearanceV2 = loadAppearance(parsed.appearanceV2 || parsed.appearance);
       if (!("worldEvent" in parsed)) { S.worldEvent = null; S.nextEventAt = Date.now() + 5*60*1000; }
       if (!("caffBuff" in parsed)) S.caffBuff = 0;
       if (!("mealBuff" in parsed)) S.mealBuff = null;
@@ -13639,7 +13816,12 @@ function goTab(id){
   if (_lastInput !== 'pointer') focusMainPrimary();
 }
 function selectNavGroup(gid){ const t = firstTabInGroup(gid); if (t) goTab(t); }
-function switchNavCategory(dir){ const avail = availableGroupIds(); selectNavGroup(cycleGroup(activeNavGroup(), dir, avail)); focusMainPrimary(); }
+function switchNavCategory(dir){
+  // While the character creator is up, LB/RB (and [ / ]) step its category tabs instead of
+  // the gameplay nav groups — the creator is the only thing on screen.
+  if (_titleUp() && (window as any)._ccCycleTab){ (window as any)._ccCycleTab(dir); return; }
+  const avail = availableGroupIds(); selectNavGroup(cycleGroup(activeNavGroup(), dir, avail)); focusMainPrimary();
+}
 // LT/RT — cycle SCREENS (tabs) within the active category.
 function switchScreen(dir){
   const ids = unlockedTabsInGroup(activeNavGroup()).map(t => t.id);
@@ -16815,6 +16997,17 @@ function drawCharPreview(canvasId: string){
   if (!ctx) return;
   const W2 = (cv as HTMLCanvasElement).width, H2 = (cv as HTMLCanvasElement).height;
   ctx.clearRect(0,0,W2,H2);
+  // Character Creator Pack v1: the HUD portrait is a FRONT-FACING still, which is exactly
+  // what v1 covers, so it uses the modular composite. Falls back to the procedural sprite
+  // until the layers have decoded, so the portrait is never an empty box.
+  const _v2 = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : null;
+  const _pc = _v2 ? (CC_RENDERER.peek(_v2) || (CC_RENDERER.composite(_v2).then(r=>{ if(r) drawCharPreview(canvasId); }), null)) : null;
+  if (_pc){
+    ctx.fillStyle="#141122"; ctx.fillRect(0,0,W2,H2);
+    // Frame the head and shoulders: scale up and anchor the feet well below the canvas.
+    CC_RENDERER.drawComposite(ctx, _pc, Math.round(W2/2), Math.round(H2*3.05), Math.round(H2*3.2));
+    return;
+  }
   ctx.fillStyle="#9fd6a8"; ctx.fillRect(0,0,W2,H2);
   ctx.save(); ctx.translate(Math.round(W2/2), H2-12);
   drawPerson(ctx,0,0,plHair(),plShirt(),0,false,1,null,"down",plSkin(),plTrousers(),null,plGender()==='female',1.0,plHat(),plHatColor(),plOpts());
@@ -19584,6 +19777,36 @@ if (import.meta.env.DEV) {
     uiOpenSettings(){ try{ openSettings(); }catch(e){} return { open:!!document.getElementById('settings-modal') }; },
     uiSegState(act:string){ const btns=Array.from(document.querySelectorAll(`#settings-modal [data-set^="${act}:"]`)) as HTMLElement[]; return btns.map(b=>({ v:b.dataset.set!.split(':')[1], pressed:b.getAttribute('aria-pressed') })); },
     uiCottageEnter(){ const o=V_OBJECTS.find((x:any)=>x.id==='player_home'); if(o) interactObj(o); return { tab:S.tab }; },
+    // ---- Character Creator Pack v1 probes ---------------------------------
+    ccAppearance(){ return S.appearanceV2 ? JSON.parse(JSON.stringify(S.appearanceV2)) : null; },
+    // Which category tab is showing (index + label), for input-method tests.
+    ccTab(){ const tabs = Array.from(document.querySelectorAll('#cc-tabs .cc-tab')) as HTMLElement[];
+      const index = tabs.findIndex(t => t.getAttribute('aria-selected') === 'true');
+      return { index, label: index >= 0 ? (tabs[index].textContent||'').trim() : null, count: tabs.length }; },
+    // Full validation of the live appearance against the installed pack.
+    ccValidate(){
+      const a = S.appearanceV2;
+      const problems: string[] = [];
+      if (!a || a.version !== 2) problems.push('not a v2 appearance');
+      else {
+        const { notes } = resolveCompatibility(a);
+        for (const n of notes) if (n.field !== 'hair') problems.push(`${n.field}: ${n.message}`);
+        for (const c of ['body','top','bottom','shoes','hair'] as LayerCategory[])
+          if (!PACK_IDS[c].includes(a[c])) problems.push(`${c}="${a[c]}" not installed`);
+        for (const c of OPTIONAL_CATEGORIES)
+          if (a[c] !== null && !PACK_IDS[c].includes(a[c])) problems.push(`${c}="${a[c]}" not installed`);
+        for (const { field, kind } of COLOR_FIELDS)
+          if (!PALETTES[kind].some(p => p.id === a[field])) problems.push(`${field}="${a[field]}" not a ${kind} palette id`);
+      }
+      return { valid: problems.length === 0, problems, appearance: a };
+    },
+    ccSave(){ save(); return { saved:true }; },
+    // Compositor health: has a composite landed, and did any layer fail to load?
+    ccRenderState(){ return {
+      hasComposite: !!_ccComposite,
+      loadFailed: CC_RENDERER.hasFailed(),
+      loadingVisible: !document.getElementById('cc-loading')?.hasAttribute('hidden'),
+    }; },
     uiCouch(on:boolean){ if(!S.settings) S.settings={}; S.settings.couch=!!on; try{ applyCouchMode(); }catch(e){} return { couch:!!(document.body.classList.contains('couch-mode')) }; },
     // Controller A / the shared confirm path — activates the focused control.
     uiPressA(){ const before=!!document.getElementById('flagship-modal'); const ok=uiConfirm(); return { ok, openedFlagship: !before && !!document.getElementById('flagship-modal') }; },

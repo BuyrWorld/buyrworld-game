@@ -1,0 +1,365 @@
+import { describe, it, expect } from 'vitest';
+import { existsSync, readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { join } from 'path';
+import {
+  CHARACTER_FRAME, RENDER_ORDER, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS,
+  DEFAULT_APPEARANCE_V2, REQUIRED_CATEGORIES, OPTIONAL_CATEGORIES,
+  assetPath, colorHex, isValidAsset, isValidColor, labelFor,
+  hidesHair, headwearConflictsWithHair, resolveCompatibility, availableOptions,
+  applyPreset, randomAppearanceV2, ANIMATION_V2_CONTRACT,
+  type CharacterAppearanceV2, type LayerCategory,
+} from '../src/player/characterCreator/characterPack.ts';
+import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
+import { appearanceKey } from '../src/player/characterCreator/layeredRenderer.ts';
+import manifest from '../src/data/characterCreator/manifest.json';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const publicPath = (url: string) => join(root, 'public', url.replace(/^\//, ''));
+
+describe('Character pack — manifest + assets', () => {
+  it('loads the pack manifest with the declared frame and feet anchor', () => {
+    expect(manifest.packId).toBe('buyrworld-character-creator-v1');
+    expect(CHARACTER_FRAME.width).toBe(384);
+    expect(CHARACTER_FRAME.height).toBe(512);
+    expect(CHARACTER_FRAME.feetX).toBe(192);
+    expect(CHARACTER_FRAME.feetY).toBe(480);
+  });
+
+  it('uses the manifest render order verbatim', () => {
+    expect([...RENDER_ORDER]).toEqual(
+      ['body', 'bottom', 'shoes', 'top', 'outerwear', 'facial', 'hair', 'accessory', 'headwear']);
+    // Every category in the draw order must be a real category with assets.
+    for (const category of RENDER_ORDER) expect(PACK_IDS[category].length).toBeGreaterThan(0);
+  });
+
+  it('body draws first and headwear last (nothing can cover the body foundation)', () => {
+    expect(RENDER_ORDER[0]).toBe('body');
+    expect(RENDER_ORDER[RENDER_ORDER.length - 1]).toBe('headwear');
+    // Hair over facial detail, and outerwear over the top it covers.
+    expect(RENDER_ORDER.indexOf('hair')).toBeGreaterThan(RENDER_ORDER.indexOf('facial'));
+    expect(RENDER_ORDER.indexOf('outerwear')).toBeGreaterThan(RENDER_ORDER.indexOf('top'));
+  });
+
+  it('every referenced runtime asset exists in public/', () => {
+    const missing: string[] = [];
+    for (const category of Object.keys(PACK_IDS) as LayerCategory[]) {
+      for (const id of PACK_IDS[category]) {
+        const url = assetPath(category, id);
+        if (!existsSync(publicPath(url))) missing.push(`${category}/${id} → ${url}`);
+      }
+    }
+    // Skin masks are a parallel set, one per body.
+    for (const id of PACK_IDS.body) {
+      const url = assetPath('bodySkinMask', id);
+      if (!existsSync(publicPath(url))) missing.push(`mask ${id} → ${url}`);
+    }
+    expect(missing, missing.join('\n')).toEqual([]);
+  });
+
+  it('ships the manifest\'s declared runtime layer count', () => {
+    const layers = (Object.keys(PACK_IDS) as LayerCategory[])
+      .reduce((total, category) => total + PACK_IDS[category].length, 0);
+    expect(layers).toBe(manifest.scope.runtimeLayers);
+  });
+
+  it('every runtime PNG is a real PNG at the fixed canvas size', () => {
+    // Read the IHDR directly — no image decoder needed, and it proves alignment.
+    const check = (url: string) => {
+      const buffer = readFileSync(publicPath(url));
+      expect(buffer.subarray(0, 8).toString('hex'), `${url} PNG signature`).toBe('89504e470d0a1a0a');
+      return [buffer.readUInt32BE(16), buffer.readUInt32BE(20)];
+    };
+    for (const category of Object.keys(PACK_IDS) as LayerCategory[]) {
+      for (const id of PACK_IDS[category]) {
+        const [width, height] = check(assetPath(category, id));
+        expect([width, height], `${category}/${id} must be the fixed frame`).toEqual([384, 512]);
+      }
+    }
+    for (const id of PACK_IDS.body) {
+      const [width, height] = check(assetPath('bodySkinMask', id));
+      expect([width, height], `mask ${id}`).toEqual([384, 512]);
+    }
+  });
+
+  it('does not ship development-only files into public/', () => {
+    const base = join(root, 'public', 'assets', 'character-creator');
+    for (const forbidden of ['preview', 'source', 'validation', 'implementation', 'manifest', 'presets']) {
+      expect(existsSync(join(base, forbidden)), `public/…/${forbidden} must not ship`).toBe(false);
+    }
+    // The neutral body references are a build aid the compositor never loads.
+    for (const id of PACK_IDS.body) {
+      expect(existsSync(publicPath(`/assets/character-creator/bodies/${id}_neutral.png`)),
+        `${id}_neutral.png must not ship`).toBe(false);
+    }
+  });
+
+  it('resolves asset paths from the manifest templates, not hard-coded strings', () => {
+    expect(assetPath('body', 'body_average_a')).toBe('/assets/character-creator/bodies/body_average_a.png');
+    expect(assetPath('accessory', 'acc_tie')).toBe('/assets/character-creator/accessories/acc_tie.png');
+    expect(assetPath('bodySkinMask', 'body_broad_a'))
+      .toBe('/assets/character-creator/masks/body_broad_a_skin_mask.png');
+  });
+});
+
+describe('Character pack — palettes', () => {
+  it('exposes every palette the pack declares', () => {
+    expect(PALETTES.skin.length).toBe(10);
+    expect(PALETTES.hair.length).toBe(12);
+    expect(PALETTES.fabric.length).toBe(16);
+    expect(PALETTES.metal.length).toBe(6);
+  });
+
+  it('every colour is a valid hex value', () => {
+    for (const kind of ['skin', 'hair', 'fabric', 'metal'] as const)
+      for (const entry of PALETTES[kind])
+        expect(entry.value, `${kind}/${entry.id}`).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it('colorHex resolves palette IDs and falls back safely for unknown ones', () => {
+    expect(colorHex('skin', 'light')).toBe('#dda26f');
+    expect(colorHex('fabric', 'coral')).toBe('#d45f4f');
+    // An unknown ID must still yield a renderable colour, never undefined.
+    expect(colorHex('skin', 'not-a-colour')).toBe(PALETTES.skin[0].value);
+  });
+
+  it('every colour field points at a palette that exists', () => {
+    for (const { field, kind } of COLOR_FIELDS) {
+      expect(PALETTES[kind], `${field} → ${kind}`).toBeTruthy();
+      expect(isValidColor(kind, DEFAULT_APPEARANCE_V2[field] as string), `default ${field}`).toBe(true);
+    }
+  });
+});
+
+describe('Character pack — compatibility rules', () => {
+  it('the default appearance is valid and complete', () => {
+    for (const category of REQUIRED_CATEGORIES)
+      expect(isValidAsset(category, DEFAULT_APPEARANCE_V2[category as keyof CharacterAppearanceV2] as string)).toBe(true);
+    const { notes } = resolveCompatibility(DEFAULT_APPEARANCE_V2);
+    expect(notes).toEqual([]);
+  });
+
+  it('required categories cannot be empty; optional ones accept null', () => {
+    for (const category of REQUIRED_CATEGORIES) expect(isValidAsset(category, null)).toBe(false);
+    for (const category of OPTIONAL_CATEGORIES) expect(isValidAsset(category, null)).toBe(true);
+  });
+
+  it('hood up hides hair (manifest hoodUpHidesHair)', () => {
+    expect(hidesHair('hat_hood_up')).toBe(true);
+    expect(hidesHair('hat_beanie')).toBe(false);
+    expect(hidesHair(null)).toBe(false);
+    // …and the player is told, rather than silently losing their hairstyle.
+    const { notes } = resolveCompatibility({ ...DEFAULT_APPEARANCE_V2, headwear: 'hat_hood_up' });
+    expect(notes.some(n => n.field === 'hair' && /hood/i.test(n.message))).toBe(true);
+  });
+
+  it('a close-fitting hat conflicts with voluminous hair, and is resolved with an explanation', () => {
+    expect(headwearConflictsWithHair('hat_beanie', 'hair_afro')).toBe(true);
+    expect(headwearConflictsWithHair('hat_beanie', 'hair_buzz')).toBe(false);
+    // A hood covers everything, so it is never a "clash".
+    expect(headwearConflictsWithHair('hat_hood_up', 'hair_afro')).toBe(false);
+
+    const { appearance, notes } = resolveCompatibility(
+      { ...DEFAULT_APPEARANCE_V2, hair: 'hair_afro', headwear: 'hat_beanie' });
+    expect(appearance.headwear).toBe(null);
+    expect(appearance.hair).toBe('hair_afro');            // the hair is what the player chose
+    expect(notes.some(n => n.field === 'headwear' && n.message.length > 10)).toBe(true);
+  });
+
+  it('availableOptions hides combinations that cannot be worn together', () => {
+    const withAfro = { ...DEFAULT_APPEARANCE_V2, hair: 'hair_afro' };
+    expect(availableOptions('headwear', withAfro)).not.toContain('hat_beanie');
+    expect(availableOptions('headwear', withAfro)).toContain('hat_hood_up');
+    // Optional categories always offer "none" first.
+    expect(availableOptions('headwear', DEFAULT_APPEARANCE_V2)[0]).toBe(null);
+    expect(availableOptions('top', DEFAULT_APPEARANCE_V2)).not.toContain(null);
+    // With a beanie on, the tall hairstyles are not offered.
+    const withBeanie = { ...DEFAULT_APPEARANCE_V2, headwear: 'hat_beanie' };
+    expect(availableOptions('hair', withBeanie)).not.toContain('hair_afro');
+  });
+
+  it('an unknown asset ID degrades safely instead of rendering a missing layer', () => {
+    const { appearance, notes } = resolveCompatibility({
+      ...DEFAULT_APPEARANCE_V2, top: 'top_deleted_in_a_later_pack', headwear: 'hat_removed',
+    } as CharacterAppearanceV2);
+    expect(appearance.top).toBe(DEFAULT_APPEARANCE_V2.top);   // required → default
+    expect(appearance.headwear).toBe(null);                   // optional → dropped
+    expect(notes.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('Character pack — presets', () => {
+  it('ships the pack\'s 16 presets', () => {
+    expect(PRESETS.length).toBe(manifest.scope.derivedPresets);
+  });
+
+  it('every preset resolves to installed asset IDs and palette colours', () => {
+    for (const preset of PRESETS) {
+      for (const category of REQUIRED_CATEGORIES)
+        expect(isValidAsset(category, (preset as any)[category]), `${preset.id}.${category}`).toBe(true);
+      for (const category of OPTIONAL_CATEGORIES) {
+        const value = (preset as any)[category];
+        expect(isValidAsset(category, value), `${preset.id}.${category} = ${value}`).toBe(true);
+      }
+      for (const { field, kind } of COLOR_FIELDS)
+        expect(isValidColor(kind, (preset as any)[field]), `${preset.id}.${field}`).toBe(true);
+    }
+  });
+
+  it('applyPreset returns a valid, note-free appearance', () => {
+    for (const preset of PRESETS) {
+      const appearance = applyPreset(preset.id);
+      expect(appearance.version).toBe(2);
+      const { notes } = resolveCompatibility(appearance);
+      expect(notes.filter(n => n.field !== 'hair'), `${preset.id} produced ${JSON.stringify(notes)}`).toEqual([]);
+    }
+  });
+
+  it('an unknown preset id falls back rather than throwing', () => {
+    expect(() => applyPreset('no_such_preset')).not.toThrow();
+    expect(applyPreset('no_such_preset').version).toBe(2);
+  });
+});
+
+describe('Character pack — randomisation', () => {
+  it('only ever produces valid, compatible combinations', () => {
+    // Deterministic sweep — a seeded LCG so a failure is reproducible.
+    let seed = 12345;
+    const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 0; i < 400; i++) {
+      const appearance = randomAppearanceV2(rand);
+      for (const category of REQUIRED_CATEGORIES)
+        expect(isValidAsset(category, appearance[category as keyof CharacterAppearanceV2] as string)).toBe(true);
+      for (const category of OPTIONAL_CATEGORIES)
+        expect(isValidAsset(category, appearance[category as keyof CharacterAppearanceV2] as string | null)).toBe(true);
+      for (const { field, kind } of COLOR_FIELDS)
+        expect(isValidColor(kind, appearance[field] as string)).toBe(true);
+      // The invariant that matters: never a hat/hair clash.
+      expect(headwearConflictsWithHair(appearance.headwear, appearance.hair),
+        `clash: ${appearance.headwear} + ${appearance.hair}`).toBe(false);
+    }
+  });
+
+  it('varies its output (not a constant)', () => {
+    let seed = 999;
+    const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const keys = new Set(Array.from({ length: 30 }, () => appearanceKey(randomAppearanceV2(rand))));
+    expect(keys.size).toBeGreaterThan(20);
+  });
+});
+
+describe('Character pack — save migration', () => {
+  it('migrates a legacy appearance without losing the player\'s look', () => {
+    const legacy = {
+      gender: 'female' as const, skin: '#e8a87c', hair: '#17161a', shirt: '#3aa66a',
+      trousers: '#2a2a32', hairStyle: 4, facialHair: 'none', jacket: '', shoes: '#2a2a32',
+      accessory: 'glasses', hat: 'beanie',
+    };
+    const migrated = migrateLegacyAppearance(legacy);
+    expect(migrated.version).toBe(2);
+    expect(migrated.body).toBe('body_average_b');       // female → the b silhouette
+    expect(migrated.hair).toBe('hair_ponytail');        // legacy style index 4
+    expect(migrated.accessory).toBe('acc_square_glasses');
+    expect(migrated.headwear).toBe('hat_beanie');
+    expect(migrated.outerwear).toBe(null);              // empty jacket colour → no jacket
+    // Colours became palette IDs, near the originals.
+    expect(isValidColor('skin', migrated.skinColor)).toBe(true);
+    expect(migrated.hairColor).toBe('raven');           // #17161a is exactly Raven
+  });
+
+  it('handles a completely absent or junk appearance', () => {
+    for (const input of [undefined, null, {}, 'nonsense', 42, []]) {
+      const migrated = loadAppearance(input as any);
+      expect(migrated.version).toBe(2);
+      expect(isValidAsset('top', migrated.top)).toBe(true);
+      expect(isValidColor('skin', migrated.skinColor)).toBe(true);
+    }
+  });
+
+  it('a legacy save with a jacket colour gains outerwear in a matching colour', () => {
+    const migrated = migrateLegacyAppearance({ jacket: '#1a2a5a' });
+    expect(migrated.outerwear).toBe('outer_bomber');
+    expect(migrated.outerwearColor).toBe('navy');
+  });
+
+  it('an out-of-range legacy hairStyle falls back instead of yielding undefined', () => {
+    expect(migrateLegacyAppearance({ hairStyle: 99 }).hair).toBe(DEFAULT_APPEARANCE_V2.hair);
+    expect(migrateLegacyAppearance({ hairStyle: -3 }).hair).toBe(DEFAULT_APPEARANCE_V2.hair);
+    expect(migrateLegacyAppearance({ hairStyle: NaN }).hair).toBeTruthy();
+  });
+
+  it('loadAppearance passes a v2 record through, validating its IDs', () => {
+    const stored: CharacterAppearanceV2 = { ...DEFAULT_APPEARANCE_V2, top: 'top_hoodie', topColor: 'forest' };
+    const loaded = loadAppearance(stored);
+    expect(loaded.top).toBe('top_hoodie');
+    expect(loaded.topColor).toBe('forest');
+    // A v2 record referencing an uninstalled cosmetic is repaired, not rejected.
+    const stale = loadAppearance({ ...DEFAULT_APPEARANCE_V2, accessory: 'acc_from_pack_v3' });
+    expect(stale.accessory).toBe(null);
+    expect(stale.version).toBe(2);
+  });
+
+  it('a randomised character survives a save/reload round trip identically', () => {
+    let seed = 4242;
+    const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 0; i < 50; i++) {
+      const original = randomAppearanceV2(rand);
+      const roundTripped = loadAppearance(JSON.parse(JSON.stringify(original)));
+      expect(appearanceKey(roundTripped)).toBe(appearanceKey(original));
+    }
+  });
+
+  it('stores stable IDs — never image paths or hex colours', () => {
+    const appearance = randomAppearanceV2();
+    const serialised = JSON.stringify(appearance);
+    expect(serialised).not.toMatch(/\.png/);
+    expect(serialised).not.toMatch(/assets\//);
+    expect(serialised).not.toMatch(/#[0-9a-f]{6}/i);
+    for (const { field, kind } of COLOR_FIELDS)
+      expect(isValidColor(kind, appearance[field] as string), `${field} must be a palette ID`).toBe(true);
+  });
+
+  it('nearestColorId maps arbitrary hex to a real palette entry', () => {
+    expect(nearestColorId('hair', '#17161a', 'chestnut')).toBe('raven');
+    expect(nearestColorId('fabric', '#ffffff', 'black')).toBe('white');
+    // Junk input falls back to the supplied default.
+    expect(nearestColorId('skin', undefined, 'light')).toBe('light');
+    expect(nearestColorId('skin', 'not-a-hex', 'light')).toBe('light');
+  });
+});
+
+describe('Character pack — render model', () => {
+  it('appearanceKey is stable for equal appearances and differs for changes', () => {
+    const a = { ...DEFAULT_APPEARANCE_V2 };
+    const b = { ...DEFAULT_APPEARANCE_V2 };
+    expect(appearanceKey(a)).toBe(appearanceKey(b));
+    expect(appearanceKey({ ...a, topColor: 'forest' })).not.toBe(appearanceKey(a));
+    expect(appearanceKey({ ...a, headwear: 'hat_beanie' })).not.toBe(appearanceKey(a));
+  });
+
+  it('labelFor turns asset IDs into readable names', () => {
+    expect(labelFor('hat_flat_cap')).toBe('Flat Cap');
+    expect(labelFor('hair_asymmetric_sweep')).toBe('Asymmetric Sweep');
+    expect(labelFor('acc_hoop_earrings')).toBe('Hoop Earrings');
+    expect(labelFor('body_broad_deep_a')).toBe('Broad Deep A');
+  });
+});
+
+describe('Character pack — Animation Pack v2 boundary', () => {
+  it('v1 is front-facing idle only, and says so', () => {
+    expect(ANIMATION_V2_CONTRACT.includedDirections).toEqual(['front']);
+    expect(ANIMATION_V2_CONTRACT.includedAnimationStates).toEqual(['idle-reference']);
+    expect(ANIMATION_V2_CONTRACT.notIncluded.join(' ')).toMatch(/walking/i);
+  });
+
+  it('the v2 contract pins the frame and layer order that future frames must keep', () => {
+    expect(ANIMATION_V2_CONTRACT.frame).toEqual(CHARACTER_FRAME);
+    expect([...ANIMATION_V2_CONTRACT.renderOrder]).toEqual([...RENDER_ORDER]);
+  });
+
+  it('appearance carries no animation state (the two stay separate)', () => {
+    const keys = Object.keys(DEFAULT_APPEARANCE_V2);
+    for (const animationKey of ['state', 'frame', 'direction', 'animation'])
+      expect(keys, `appearance must not carry "${animationKey}"`).not.toContain(animationKey);
+  });
+});

@@ -555,15 +555,57 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 .cc-conn.done{ background:var(--teal); }
 /* body: large preview stage + step panel */
 .cc-body{ display:flex; gap:20px; align-items:stretch; text-align:left; min-height:322px; }
-.cc-stage{ flex:0 0 246px; display:flex; flex-direction:column; align-items:center; gap:8px; }
+.cc-stage{ flex:0 0 302px; display:flex; flex-direction:column; align-items:center; gap:8px; }
 .cc-pedestal{ position:relative; border-radius:14px; padding:8px; background:radial-gradient(80% 70% at 50% 30%, rgba(53,214,193,.10), rgba(0,0,0,0) 70%);
   border:1px solid var(--edge); box-shadow:inset 0 0 40px rgba(0,0,0,.35); }
-#title-preview{ image-rendering:pixelated; display:block; border:1px solid var(--edge); border-radius:10px; background:#9fd6a8; width:216px; height:300px; }
+#title-preview{ image-rendering:pixelated; display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:344px; height:458px; }
 .cc-pv-name{ font-family:'Press Start 2P',monospace; font-size:14px; color:var(--text); letter-spacing:1px; text-align:center; word-break:break-word; max-width:230px; }
 .cc-tools{ display:flex; gap:8px; }
 .cc-tool{ background:var(--panel2); border:1px solid var(--edge); color:var(--dim); font-family:'IBM Plex Mono',monospace; font-size:11px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:all .12s; }
 .cc-tool:hover{ border-color:var(--amber); color:var(--amber); }
 .cc-panel{ flex:1; min-width:0; display:flex; flex-direction:column; }
+/* ---------- Character Creator Pack v1: tabbed category creator ----------
+   The whole creator must fit one screen with NO page scrolling: the tab strip scrolls
+   horizontally if it must, and the option grid is a fixed-height carousel page. */
+/* The strip WRAPS rather than scrolls: every category must stay visible and reachable,
+   including for controller users who cannot see an off-screen tab to scroll to it. */
+.cc-tabs{ display:flex; flex-wrap:wrap; gap:6px; padding:2px 0 6px; }
+.cc-tab{ flex:0 0 auto; background:var(--panel2); border:1px solid var(--edge); color:var(--dim);
+  font-family:'IBM Plex Mono',monospace; font-size:12px; padding:8px 15px; border-radius:9px; cursor:pointer;
+  white-space:nowrap; transition:all .12s; }
+.cc-tab:hover{ border-color:var(--amber); color:var(--amber); }
+.cc-tab[aria-selected="true"]{ border-color:var(--cyan); color:#eaf8ff; background:rgba(55,200,255,.14); }
+/* option carousel — a fixed grid page, never a scrolling wall */
+.cc-grid{ display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
+.cc-opt{ position:relative; background:var(--panel2); border:1px solid var(--edge); border-radius:10px;
+  padding:9px 7px; cursor:pointer; color:var(--text); font-family:'IBM Plex Mono',monospace; font-size:11px;
+  text-align:center; min-height:54px; display:flex; align-items:center; justify-content:center; transition:all .12s; }
+.cc-opt:hover{ border-color:var(--amber); color:var(--amber); }
+.cc-opt.sel{ border-color:var(--cyan); background:rgba(55,200,255,.14); color:#eaf8ff; }
+.cc-opt.none{ font-style:italic; color:var(--dim); }
+/* colour swatch grid — 16 columns so the widest palette (fabric) is ONE row. Five colour
+   groups each on a single row is what keeps the Colours tab inside the panel; at 8 columns
+   it was twice as tall and pushed the footer off the box. */
+.cc-swatches{ display:grid; grid-template-columns:repeat(16, minmax(0,1fr)); gap:5px; }
+.cc-sw{ aspect-ratio:1; border-radius:6px; border:2px solid var(--edge); cursor:pointer; padding:0;
+  transition:all .12s; position:relative; }
+.cc-sw:hover{ transform:scale(1.12); border-color:var(--amber); z-index:1; }
+.cc-sw.sel{ border-color:var(--cyan); box-shadow:0 0 0 2px rgba(55,200,255,.35); }
+.cc-colour-group{ margin-bottom:7px; }
+.cc-colour-group:last-child{ margin-bottom:0; }
+/* per-category prev/next stepper */
+.cc-stepper{ display:inline-flex; align-items:center; gap:6px; }
+.cc-arrow{ background:var(--panel2); border:1px solid var(--edge); color:var(--text); border-radius:7px;
+  width:26px; height:22px; line-height:1; cursor:pointer; font-size:13px; padding:0; transition:all .12s; }
+.cc-arrow:hover{ border-color:var(--amber); color:var(--amber); }
+/* compatibility explanation — never silently drop a layer */
+.cc-note{ min-height:16px; font-size:10px; color:var(--amber); margin-top:7px; }
+.cc-note:empty{ min-height:0; }
+/* loading state over the preview while the pack decodes */
+.cc-loading{ position:absolute; inset:8px; display:flex; align-items:center; justify-content:center;
+  background:rgba(8,8,16,.82); border-radius:10px; font-family:'IBM Plex Mono',monospace; font-size:10px;
+  color:var(--dim); text-align:center; padding:8px; }
+.cc-loading[hidden]{ display:none; }
 #wiz-head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:8px; }
 #wiz-step-label{ font-family:'Press Start 2P',monospace; font-size:11px; color:var(--amber); }
 #wiz-count{ font-size:10px; color:var(--dim); }
@@ -614,7 +656,10 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 @media (max-height:760px){
   #title .box.cc-box{ padding:12px 18px 14px; gap:7px; }
   .cc-body{ min-height:0; }
-  #title-preview{ width:180px; height:250px; } .cc-stage{ flex-basis:210px; }
+  #title-preview{ width:244px; height:325px; } .cc-stage{ flex-basis:252px; }
+  /* keep the option grid compact when vertical room is tight (720p) */
+  .cc-opt{ min-height:44px; font-size:10px; padding:7px 6px; }
+  .cc-swatches{ gap:4px; }
 }
 @media (max-width:720px){
   .cc-body{ flex-direction:column; align-items:center; }
@@ -1121,12 +1166,15 @@ body.couch-mode .tm-item, body.input-gamepad .tm-item{ font-size:18px; padding:1
       <div class="cc-heading">Create your Founder</div>
       <div class="sub" id="title-typewriter"></div>
     </div>
-    <!-- named-step progress (rendered by the wizard) -->
-    <div id="wiz-progress" class="cc-steps" role="list" aria-label="Character creation steps"></div>
-    <!-- stage: large central preview + current-step panel -->
+    <!-- category tabs (rendered by the creator) -->
+    <div id="cc-tabs" class="cc-tabs" role="tablist" aria-label="Character categories"></div>
+    <!-- stage: large layered preview + the active category's options -->
     <div class="cc-body">
       <div class="cc-stage">
-        <div class="cc-pedestal"><canvas id="title-preview" width="216" height="300"></canvas></div>
+        <div class="cc-pedestal">
+          <canvas id="title-preview" width="288" height="384"></canvas>
+          <div id="cc-loading" class="cc-loading" role="status">Loading character art…</div>
+        </div>
         <div class="cc-pv-name" id="cc-pv-name">Founder</div>
         <div class="cc-tools">
           <button class="cc-tool" data-wiz-random type="button" aria-label="Randomise appearance">🎲 Randomise</button>
@@ -1136,11 +1184,16 @@ body.couch-mode .tm-item, body.input-gamepad .tm-item{ font-size:18px; padding:1
       <div class="cc-panel">
         <div id="wiz-head">
           <span id="wiz-step-label"></span>
-          <span id="wiz-count"></span>
+          <span id="cc-stepper" class="cc-stepper">
+            <button id="cc-prev" class="cc-arrow" type="button" aria-label="Previous option">‹</button>
+            <span id="wiz-count"></span>
+            <button id="cc-next" class="cc-arrow" type="button" aria-label="Next option">›</button>
+          </span>
         </div>
         <div id="title-cust">
-          <div id="wiz-options"></div>
-          <div id="wiz-name" style="display:none">
+          <div id="wiz-options" role="tabpanel"></div>
+          <div id="cc-note" class="cc-note" role="status"></div>
+          <div id="wiz-name">
             <label class="cc-field-label" for="name-input">Founder name</label>
             <input id="name-input" maxlength="16" placeholder="Your name…" autocomplete="off">
             <div id="name-err">You'll need a name around here.</div>
@@ -1152,9 +1205,9 @@ body.couch-mode .tm-item, body.input-gamepad .tm-item{ font-size:18px; padding:1
     <div id="wiz-nav" class="cc-nav">
       <button id="wiz-back" type="button">‹ Back</button>
       <div id="wiz-dots" style="display:none"></div>
-      <span class="cc-prompts" aria-hidden="true"><b>Ⓐ</b> Select&nbsp;&nbsp;<b>Ⓑ</b> Back&nbsp;&nbsp;<b>✥</b> Move</span>
-      <button id="wiz-next" type="button">Next ›</button>
-      <button class="btn" id="btn-start" type="button" style="display:none;">Start Life ▶</button>
+      <span class="cc-prompts" aria-hidden="true"><b>Ⓐ</b> Select&nbsp;&nbsp;<b>Ⓛ</b><b>Ⓡ</b> Category&nbsp;&nbsp;<b>✥</b> Move</span>
+      <button id="wiz-next" type="button" style="display:none">Next ›</button>
+      <button class="btn" id="btn-start" type="button">Start Life ▶</button>
     </div>
     <div class="cc-footer">
       <button class="btn quickstart" id="btn-quick" type="button" title="Random character, jump straight in">▶ Play Now</button>

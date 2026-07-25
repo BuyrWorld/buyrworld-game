@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "skin": [
+    { "id": "porcelain", "label": "Porcelain", "value": "#f5d0ad" },
+    { "id": "fair", "label": "Fair", "value": "#efbd91" },
+    { "id": "light", "label": "Light", "value": "#dda26f" },
+    { "id": "warm", "label": "Warm", "value": "#ca8654" },
+    { "id": "tan", "label": "Tan", "value": "#ad683d" },
+    { "id": "olive", "label": "Olive", "value": "#a8794f" },
+    { "id": "brown", "label": "Brown", "value": "#875032" },
+    { "id": "deep", "label": "Deep", "value": "#63351f" },
+    { "id": "dark", "label": "Dark", "value": "#482618" },
+    { "id": "ebony", "label": "Ebony", "value": "#2f1a13" }
+  ],
+  "hair": [
+    { "id": "raven", "label": "Raven", "value": "#17161a" },
+    { "id": "espresso", "label": "Espresso", "value": "#2b1b16" },
+    { "id": "chestnut", "label": "Chestnut", "value": "#5a3825" },
+    { "id": "auburn", "label": "Auburn", "value": "#7b3427" },
+    { "id": "copper", "label": "Copper", "value": "#b5522d" },
+    { "id": "golden", "label": "Golden", "value": "#c99848" },
+    { "id": "platinum", "label": "Platinum", "value": "#d9d4cd" },
+    { "id": "silver", "label": "Silver", "value": "#8e919c" },
+    { "id": "teal", "label": "Teal", "value": "#267b86" },
+    { "id": "electric-blue", "label": "Electric Blue", "value": "#315fa3" },
+    { "id": "violet", "label": "Violet", "value": "#6e4ba6" },
+    { "id": "rose", "label": "Rose", "value": "#a94768" }
+  ],
+  "fabric": [
+    { "id": "black", "label": "Black", "value": "#1d1d24" },
+    { "id": "charcoal", "label": "Charcoal", "value": "#343640" },
+    { "id": "steel", "label": "Steel", "value": "#56616d" },
+    { "id": "white", "label": "White", "value": "#e8e8e5" },
+    { "id": "cream", "label": "Cream", "value": "#dfcfab" },
+    { "id": "navy", "label": "Navy", "value": "#21375f" },
+    { "id": "denim", "label": "Denim", "value": "#315d89" },
+    { "id": "cyan", "label": "Cyan", "value": "#2789a0" },
+    { "id": "forest", "label": "Forest", "value": "#2f5a43" },
+    { "id": "olive", "label": "Olive", "value": "#59633c" },
+    { "id": "rust", "label": "Rust", "value": "#8a492d" },
+    { "id": "amber", "label": "Amber", "value": "#bd7627" },
+    { "id": "coral", "label": "Coral", "value": "#d45f4f" },
+    { "id": "burgundy", "label": "Burgundy", "value": "#6b3043" },
+    { "id": "plum", "label": "Plum", "value": "#70406f" },
+    { "id": "violet", "label": "Violet", "value": "#6251a2" }
+  ],
+  "metal": [
+    { "id": "silver", "label": "Silver", "value": "#a8adb8" },
+    { "id": "gunmetal", "label": "Gunmetal", "value": "#505760" },
+    { "id": "gold", "label": "Gold", "value": "#c89c3d" },
+    { "id": "rose-gold", "label": "Rose Gold", "value": "#b87565" },
+    { "id": "black", "label": "Black", "value": "#25252b" },
+    { "id": "neon", "label": "Neon", "value": "#8a55df" }
+  ],
+  "tinting": {
+    "mode": "neutral-hls",
+    "neutralSaturationThreshold": 0.34,
+    "defaultStrength": 0.88,
+    "preserveSaturatedPixels": true,
+    "notes": "Tint neutral fabric/hair pixels while preserving the cyan and magenta rim-light accents."
+  }
+}
