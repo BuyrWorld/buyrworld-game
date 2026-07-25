@@ -74,15 +74,18 @@ export const HAIR_SHAPES: Record<string, Rect[]> = {
 // ---------------------------------------------------------------------------
 // Facial. Beards hang off the jaw at y-9; make-up and marks sit on the face.
 // ---------------------------------------------------------------------------
+// Beards hug the jaw rather than boxing it in. The first cut drew them as slabs 4-5px deep
+// across a 10px-wide head, which read as a bib rather than facial hair — they are outlines
+// and edges now, one or two pixels thick, with the chin left visible.
 export const FACIAL_SHAPES: Record<string, Rect[]> = {
-  face_stubble: [[-3, -9, 2, 1, 'hair'], [0, -9, 2, 1, 'hair'], [2, -9, 2, 1, 'hair'], [-2, -7, 2, 1, 'hair']],
-  face_moustache: [[-3, -10, 6, 2, 'hair']],
-  face_goatee: [[-2, -8, 4, 3, 'hair'], [-2, -10, 4, 1, 'hair']],
-  face_short_beard: [[-4, -9, 8, 3, 'hair'], [-3, -11, 6, 2, 'hair']],
-  face_full_beard: [[-5, -10, 10, 5, 'hair'], [-4, -12, 8, 2, 'hair'], [-3, -5, 6, 1, 'hair']],
-  face_boxed_beard: [[-4, -10, 8, 4, 'hair'], [-3, -12, 6, 2, 'hair']],
-  face_chinstrap: [[-5, -10, 1, 4, 'hair'], [4, -10, 1, 4, 'hair'], [-4, -7, 8, 1, 'hair']],
-  face_long_beard: [[-5, -10, 10, 5, 'hair'], [-4, -12, 8, 2, 'hair'], [-3, -5, 6, 4, 'hair']],
+  face_stubble: [[-3, -8, 2, 1, 'hair'], [0, -8, 2, 1, 'hair'], [2, -8, 2, 1, 'hair'], [-4, -10, 1, 2, 'hair'], [4, -10, 1, 2, 'hair']],
+  face_moustache: [[-2, -10, 5, 1, 'hair']],
+  face_goatee: [[-1, -8, 3, 2, 'hair'], [-2, -10, 4, 1, 'hair']],
+  face_short_beard: [[-4, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -10, 5, 1, 'hair']],
+  face_full_beard: [[-5, -11, 1, 4, 'hair'], [5, -11, 1, 4, 'hair'], [-4, -7, 9, 2, 'hair'], [-2, -10, 5, 1, 'hair']],
+  face_boxed_beard: [[-4, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -10, 5, 1, 'hair'], [-3, -8, 1, 1, 'hair'], [3, -8, 1, 1, 'hair']],
+  face_chinstrap: [[-5, -11, 1, 4, 'hair'], [5, -11, 1, 4, 'hair'], [-4, -7, 9, 1, 'hair']],
+  face_long_beard: [[-5, -11, 1, 4, 'hair'], [5, -11, 1, 4, 'hair'], [-4, -7, 9, 2, 'hair'], [-2, -5, 5, 3, 'hair'], [-2, -10, 5, 1, 'hair']],
   face_freckles: [[-3, -11, 1, 1, 'shade'], [-1, -10, 1, 1, 'shade'], [2, -11, 1, 1, 'shade'], [3, -10, 1, 1, 'shade']],
   face_cheek_scar: [[3, -12, 1, 3, 'shade']],
   face_brow_scar: [[-4, -14, 1, 3, 'shade']],
@@ -120,23 +123,30 @@ export const HEADWEAR_SHAPES: Record<string, Rect[]> = {
 // A top is [bodyRects, sleeveLength] — sleeves are generated from the build so
 // they always meet the shoulder whatever the body width.
 // ---------------------------------------------------------------------------
-export const TOP_SHAPES: Record<string, { body: Rect[]; sleeve: number; collar?: Rect[] }> = {
-  top_crew_tee: { body: [[-7, -6, 14, 10, 'top']], sleeve: 4 },
-  top_polo: { body: [[-7, -6, 14, 10, 'top']], sleeve: 4, collar: [[-2, -6, 4, 2, 'white']] },
-  top_henley: { body: [[-7, -6, 14, 10, 'top']], sleeve: 5, collar: [[-1, -6, 2, 3, 'shade']] },
-  top_sweatshirt: { body: [[-8, -6, 16, 10, 'top']], sleeve: 8 },
-  top_hoodie: { body: [[-8, -6, 16, 10, 'top']], sleeve: 8, collar: [[-5, -7, 10, 3, 'shade']] },
-  top_button_up: { body: [[-7, -6, 14, 10, 'top']], sleeve: 8, collar: [[-3, -6, 6, 2, 'white'], [0, -5, 1, 8, 'shade']] },
-  top_checked_overshirt: { body: [[-8, -6, 16, 10, 'top']], sleeve: 8, collar: [[-4, -4, 8, 1, 'shade'], [-4, 0, 8, 1, 'shade']] },
-  top_turtleneck: { body: [[-7, -6, 14, 10, 'top']], sleeve: 8, collar: [[-3, -8, 6, 3, 'top']] },
-  top_crop_tee: { body: [[-7, -6, 14, 6, 'top']], sleeve: 4 },
-  top_blouse: { body: [[-7, -6, 14, 10, 'top']], sleeve: 6, collar: [[-3, -6, 6, 2, 'white']] },
-  top_athletic_tank: { body: [[-5, -6, 10, 10, 'top']], sleeve: 0 },
-  top_sports_jersey: { body: [[-7, -6, 14, 10, 'top']], sleeve: 3, collar: [[-2, -1, 4, 3, 'white']] },
-  top_work_shirt: { body: [[-7, -6, 14, 10, 'top']], sleeve: 8, collar: [[-4, -6, 8, 2, 'shade'], [-4, -2, 3, 2, 'shade'], [1, -2, 3, 2, 'shade']] },
-  top_waistcoat: { body: [[-7, -6, 14, 10, 'top']], sleeve: 0, collar: [[-1, -6, 2, 9, 'shade']] },
-  top_metallic_club: { body: [[-6, -6, 12, 10, 'metal']], sleeve: 2 },
-  top_roll_sleeve: { body: [[-7, -6, 14, 10, 'top']], sleeve: 5, collar: [[-9, -2, 3, 2, 'light']] },
+// `inset` narrows the garment from the body's own half-width, so a broad character's top is
+// broad and its sleeves still meet the shoulder. Fixed-width rects left the arms floating
+// several pixels clear of the torso on the broad builds. `detail` is drawn over the body and
+// is what actually tells the garments apart at a glance — a plain rectangle in a different
+// colour does not read as a different shirt.
+export const TOP_SHAPES: Record<string, {
+  height: number; sleeve: number; inset?: number; base?: Role; detail?: Rect[];
+}> = {
+  top_crew_tee: { height: 10, sleeve: 4, detail: [[-2, -6, 4, 1, 'shade']] },
+  top_polo: { height: 10, sleeve: 4, detail: [[-3, -6, 6, 2, 'white'], [-1, -5, 1, 3, 'shade']] },
+  top_henley: { height: 10, sleeve: 5, detail: [[-1, -6, 1, 4, 'shade'], [1, -5, 1, 1, 'white'], [1, -3, 1, 1, 'white']] },
+  top_sweatshirt: { height: 10, sleeve: 8, detail: [[-3, -6, 6, 1, 'shade'], [-6, 2, 12, 2, 'shade']] },
+  top_hoodie: { height: 10, sleeve: 8, detail: [[-5, -8, 10, 3, 'shade'], [-1, -5, 2, 5, 'light']] },
+  top_button_up: { height: 10, sleeve: 8, detail: [[-4, -6, 8, 2, 'white'], [0, -5, 1, 9, 'shade'], [-2, -3, 1, 1, 'white'], [-2, 0, 1, 1, 'white']] },
+  top_checked_overshirt: { height: 10, sleeve: 8, detail: [[-6, -4, 12, 1, 'shade'], [-6, -1, 12, 1, 'shade'], [-3, -6, 1, 10, 'shade'], [2, -6, 1, 10, 'shade']] },
+  top_turtleneck: { height: 10, sleeve: 8, detail: [[-3, -9, 6, 3, 'top'], [-3, -9, 6, 1, 'shade']] },
+  top_crop_tee: { height: 6, sleeve: 4 },
+  top_blouse: { height: 10, sleeve: 6, detail: [[-4, -6, 8, 2, 'white'], [-4, -4, 2, 1, 'light'], [2, -4, 2, 1, 'light']] },
+  top_athletic_tank: { height: 10, sleeve: 0, inset: 2, detail: [[-3, -6, 6, 1, 'shade']] },
+  top_sports_jersey: { height: 10, sleeve: 3, detail: [[-2, -3, 4, 4, 'white'], [-5, -6, 2, 2, 'white'], [3, -6, 2, 2, 'white']] },
+  top_work_shirt: { height: 10, sleeve: 8, detail: [[-5, -6, 10, 2, 'shade'], [-4, -2, 3, 2, 'shade'], [1, -2, 3, 2, 'shade']] },
+  top_waistcoat: { height: 10, sleeve: 0, detail: [[-1, -6, 2, 10, 'white'], [-4, -6, 3, 4, 'shade'], [1, -6, 3, 4, 'shade']] },
+  top_metallic_club: { height: 10, sleeve: 2, base: 'metal', detail: [[-4, -4, 8, 1, 'white'], [-4, 0, 8, 1, 'white']] },
+  top_roll_sleeve: { height: 10, sleeve: 5, detail: [[-6, -1, 2, 2, 'light'], [4, -1, 2, 2, 'light'], [-2, -6, 4, 1, 'shade']] },
 };
 
 // ---------------------------------------------------------------------------
@@ -187,23 +197,25 @@ export const SHOE_SHAPES: Record<string, { rise: number; width: number; heel?: b
 // ---------------------------------------------------------------------------
 // Outerwear. Drawn over the top; open coats leave the top showing down the middle.
 // ---------------------------------------------------------------------------
-export const OUTER_SHAPES: Record<string, { body: Rect[]; sleeve: number; open?: boolean }> = {
-  outer_denim_jacket: { body: [[-8, -6, 16, 8, 'outer']], sleeve: 8, open: true },
-  outer_biker_jacket: { body: [[-8, -6, 16, 8, 'outer']], sleeve: 8, open: true },
-  outer_bomber: { body: [[-8, -6, 16, 9, 'outer']], sleeve: 8 },
-  outer_puffer: { body: [[-9, -7, 18, 10, 'outer'], [-9, -3, 18, 1, 'shade']], sleeve: 9 },
-  outer_blazer: { body: [[-8, -6, 16, 10, 'outer']], sleeve: 8, open: true },
-  outer_trench: { body: [[-8, -6, 16, 13, 'outer']], sleeve: 9, open: true },
-  outer_hivis: { body: [[-8, -6, 16, 9, 'outer'], [-8, -2, 16, 1, 'white']], sleeve: 4 },
-  outer_utility_vest: { body: [[-8, -6, 16, 9, 'outer']], sleeve: 0, open: true },
-  outer_cardigan: { body: [[-8, -6, 16, 11, 'outer']], sleeve: 8, open: true },
-  outer_lab_coat: { body: [[-8, -6, 16, 13, 'white']], sleeve: 8, open: true },
-  outer_wool_coat: { body: [[-8, -6, 16, 13, 'outer']], sleeve: 9 },
-  outer_cropped_club: { body: [[-8, -6, 16, 6, 'outer']], sleeve: 5, open: true },
-  outer_varsity: { body: [[-8, -6, 16, 9, 'outer']], sleeve: 8 },
-  outer_parka: { body: [[-9, -7, 18, 12, 'outer'], [-6, -8, 12, 3, 'shade']], sleeve: 9 },
-  outer_zip_hoodie: { body: [[-8, -6, 16, 10, 'outer'], [0, -6, 1, 10, 'shade']], sleeve: 8 },
-  outer_suit_jacket: { body: [[-8, -6, 16, 11, 'outer']], sleeve: 8, open: true },
+export const OUTER_SHAPES: Record<string, {
+  height: number; sleeve: number; open?: boolean; base?: Role; detail?: Rect[];
+}> = {
+  outer_denim_jacket: { height: 8, sleeve: 8, open: true, detail: [[-6, -3, 12, 1, 'shade']] },
+  outer_biker_jacket: { height: 8, sleeve: 8, open: true, detail: [[-4, -6, 3, 5, 'shade'], [1, -6, 3, 5, 'shade']] },
+  outer_bomber: { height: 9, sleeve: 8, detail: [[-7, 1, 14, 2, 'shade']] },
+  outer_puffer: { height: 10, sleeve: 9, detail: [[-8, -4, 16, 1, 'shade'], [-8, -1, 16, 1, 'shade'], [-8, 2, 16, 1, 'shade']] },
+  outer_blazer: { height: 10, sleeve: 8, open: true, detail: [[-5, -6, 4, 6, 'shade'], [1, -6, 4, 6, 'shade']] },
+  outer_trench: { height: 13, sleeve: 9, open: true, detail: [[-7, -1, 14, 1, 'shade']] },
+  outer_hivis: { height: 9, sleeve: 4, detail: [[-8, -2, 16, 2, 'white'], [-8, 1, 16, 1, 'white']] },
+  outer_utility_vest: { height: 9, sleeve: 0, open: true, detail: [[-6, -2, 3, 3, 'shade'], [3, -2, 3, 3, 'shade']] },
+  outer_cardigan: { height: 11, sleeve: 8, open: true, detail: [[-2, -4, 1, 1, 'white'], [-2, 0, 1, 1, 'white']] },
+  outer_lab_coat: { height: 13, sleeve: 8, open: true, base: 'white', detail: [[-6, 0, 3, 3, 'shade'], [3, 0, 3, 3, 'shade']] },
+  outer_wool_coat: { height: 13, sleeve: 9, detail: [[-1, -6, 2, 13, 'shade']] },
+  outer_cropped_club: { height: 6, sleeve: 5, open: true, detail: [[-7, -6, 14, 1, 'metal']] },
+  outer_varsity: { height: 9, sleeve: 8, detail: [[-7, -6, 14, 1, 'white'], [-7, 1, 14, 1, 'white'], [-2, -4, 4, 4, 'white']] },
+  outer_parka: { height: 12, sleeve: 9, detail: [[-6, -9, 12, 3, 'shade'], [-7, 3, 14, 1, 'shade']] },
+  outer_zip_hoodie: { height: 10, sleeve: 8, detail: [[0, -6, 1, 10, 'shade'], [-5, -8, 10, 2, 'shade']] },
+  outer_suit_jacket: { height: 11, sleeve: 8, open: true, detail: [[-5, -6, 4, 7, 'shade'], [1, -6, 4, 7, 'shade']] },
 };
 
 // ---------------------------------------------------------------------------
@@ -269,10 +281,26 @@ function paint(ctx: CanvasRenderingContext2D, rects: readonly Rect[], colours: R
  * Draw the character into the current transform, in local units: the head occupies
  * y-16..-6, the torso y-6..+4 and the feet land on y+10. Caller sets position and scale.
  */
-export function drawPixelCharacter(ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2): void {
+export interface PixelPose {
+  /** Seconds. Drives the idle breath and the walk cycle. */
+  t?: number;
+  moving?: boolean;
+}
+
+export function drawPixelCharacter(
+  ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2, pose: PixelPose = {},
+): void {
   const c = palette(appearance);
   const build = buildFor(appearance.body);
   const T = build.torso, L = build.leg;
+  const t = pose.t || 0;
+
+  // A still character reads as a mannequin. The idle breath is deliberately sub-pixel at
+  // world scale and only becomes visible in the creator's large preview, which is exactly
+  // where a motionless figure looks dead.
+  const breath = pose.moving ? 0 : Math.round(Math.sin(t * 2) * 0.5 - 0.5) * 0.5;
+  const legSwing = pose.moving ? Math.sin(t * 10) * 2 : 0;
+  const armSwing = pose.moving ? Math.sin(t * 10 + Math.PI) * 2 : 0;
 
   const bottom = BOTTOM_SHAPES[appearance.bottom] || BOTTOM_SHAPES.bottom_straight_jeans;
   const top = TOP_SHAPES[appearance.top] || TOP_SHAPES.top_crew_tee;
@@ -288,49 +316,57 @@ export function drawPixelCharacter(ctx: CanvasRenderingContext2D, appearance: Ch
   } else {
     const flare = bottom.flare || 0;
     ctx.fillStyle = c.bottom;
-    ctx.fillRect(-L - 1 - flare, 2, L + flare, bottom.legLength);
-    ctx.fillRect(1, 2, L + flare, bottom.legLength);
+    ctx.fillRect(-L - 1 - flare, 2, L + flare, bottom.legLength + legSwing * 0.4);
+    ctx.fillRect(1, 2, L + flare, bottom.legLength - legSwing * 0.4);
   }
 
   // ---- shoes --------------------------------------------------------------
   ctx.fillStyle = c.shoe;
   const sw = shoe.width, sy = 10 - shoe.rise;
-  ctx.fillRect(-L - 2, sy, sw, shoe.rise);
-  ctx.fillRect(0, sy, sw, shoe.rise);
+  ctx.fillRect(-L - 2, sy + legSwing * 0.4, sw, shoe.rise);
+  ctx.fillRect(0, sy - legSwing * 0.4, sw, shoe.rise);
   if (shoe.heel) { ctx.fillRect(-L - 2, 10, 1, 1); ctx.fillRect(sw - 1, 10, 1, 1); }
 
-  // ---- top + sleeves ------------------------------------------------------
-  paint(ctx, top.body, c);
+  // ---- torso ---------------------------------------------------------------
+  // Width comes from the BUILD, so a broad character gets a broad garment and the sleeves
+  // still meet the shoulders. Fixed-width rects left the arms detached on broad builds.
+  const inset = top.inset || 0;
+  const halfTop = T - inset;
+  ctx.fillStyle = c[top.base || 'top'];
+  ctx.fillRect(-halfTop, -6 + breath, halfTop * 2, top.height);
   if (top.sleeve > 0) {
-    ctx.fillStyle = c.top;
-    ctx.fillRect(-T - 2, -5, 2, top.sleeve);
-    ctx.fillRect(T, -5, 2, top.sleeve);
+    ctx.fillRect(-T - 2, -5 + breath + armSwing * 0.3, 2, top.sleeve);
+    ctx.fillRect(T, -5 + breath - armSwing * 0.3, 2, top.sleeve);
   }
-  // arms below the sleeve
-  ctx.fillStyle = c.skin;
-  ctx.fillRect(-T - 2, -5 + top.sleeve, 2, 9 - top.sleeve);
-  ctx.fillRect(T, -5 + top.sleeve, 2, 9 - top.sleeve);
-  if (top.collar) paint(ctx, top.collar, c);
+  ctx.fillStyle = c.skin;                                // forearms below the sleeve
+  ctx.fillRect(-T - 2, -5 + top.sleeve + breath + armSwing * 0.3, 2, 9 - top.sleeve);
+  ctx.fillRect(T, -5 + top.sleeve + breath - armSwing * 0.3, 2, 9 - top.sleeve);
+  if (top.detail) { ctx.save(); ctx.translate(0, breath); paint(ctx, top.detail, c); ctx.restore(); }
 
   // ---- outerwear ----------------------------------------------------------
   if (outer) {
-    paint(ctx, outer.body, c);
+    ctx.save(); ctx.translate(0, breath);
+    ctx.fillStyle = c[outer.base || 'outer'];
+    ctx.fillRect(-T - 1, -6, (T + 1) * 2, outer.height);
     if (outer.open) {
-      // An open coat shows the top underneath down the centre line.
-      ctx.fillStyle = c.top;
-      ctx.fillRect(-2, -6, 4, (outer.body[0][3] || 8) - 1);
+      ctx.fillStyle = c[top.base || 'top'];              // the top shows down the opening
+      ctx.fillRect(-2, -6, 4, outer.height - 1);
     }
+    if (outer.detail) paint(ctx, outer.detail, c);
+    ctx.restore();
     if (outer.sleeve > 0) {
-      ctx.fillStyle = c.outer;
-      ctx.fillRect(-T - 3, -5, 3, outer.sleeve);
-      ctx.fillRect(T, -5, 3, outer.sleeve);
+      ctx.fillStyle = c[outer.base || 'outer'];
+      ctx.fillRect(-T - 3, -5 + breath + armSwing * 0.3, 3, outer.sleeve);
+      ctx.fillRect(T, -5 + breath - armSwing * 0.3, 3, outer.sleeve);
       ctx.fillStyle = c.skin;
-      ctx.fillRect(-T - 3, -5 + outer.sleeve, 3, 9 - outer.sleeve);
-      ctx.fillRect(T, -5 + outer.sleeve, 3, 9 - outer.sleeve);
+      ctx.fillRect(-T - 3, -5 + outer.sleeve + breath + armSwing * 0.3, 3, 9 - outer.sleeve);
+      ctx.fillRect(T, -5 + outer.sleeve + breath - armSwing * 0.3, 3, 9 - outer.sleeve);
     }
   }
 
   // ---- head ---------------------------------------------------------------
+  ctx.save();
+  ctx.translate(0, breath);
   ctx.fillStyle = c.skin;
   ctx.fillRect(-5, -16, 10, 10);
   ctx.fillStyle = c.dark;                                // eyes
@@ -339,12 +375,12 @@ export function drawPixelCharacter(ctx: CanvasRenderingContext2D, appearance: Ch
   ctx.fillStyle = shift(c.skin, -0.16);                  // mouth
   ctx.fillRect(-1, -8, 3, 1);
 
-  // ---- facial, hair, accessories, headwear -------------------------------
   if (appearance.facial && FACIAL_SHAPES[appearance.facial]) paint(ctx, FACIAL_SHAPES[appearance.facial], c);
   const hidden = appearance.headwear ? HIDES_HAIR.has(appearance.headwear) : false;
   if (!hidden && HAIR_SHAPES[appearance.hair]) paint(ctx, HAIR_SHAPES[appearance.hair], c);
   if (appearance.accessory && ACCESSORY_SHAPES[appearance.accessory]) paint(ctx, ACCESSORY_SHAPES[appearance.accessory], c);
   if (appearance.headwear && HEADWEAR_SHAPES[appearance.headwear]) paint(ctx, HEADWEAR_SHAPES[appearance.headwear], c);
+  ctx.restore();
 }
 
 /** Local-unit bounds of the whole character, used to frame previews and thumbnails. */
@@ -358,6 +394,7 @@ export const PIXEL_HEAD = { top: -25, bottom: -4 };
 export function drawPixelCharacterAt(
   ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2,
   feetX: number, feetY: number, height: number,
+  pose: PixelPose = {},
 ): void {
   const units = PIXEL_BOUNDS.bottom - PIXEL_BOUNDS.top;
   const scale = height / units;
@@ -367,7 +404,7 @@ export function drawPixelCharacterAt(
   // The character's feet sit at local y=+10, not 0, so without this the whole body is
   // drawn a body-length below the requested feet line — off the canvas entirely.
   ctx.translate(0, -PIXEL_BOUNDS.bottom);
-  drawPixelCharacter(ctx, appearance);
+  drawPixelCharacter(ctx, appearance, pose);
   ctx.restore();
 }
 
@@ -381,6 +418,7 @@ export function drawPixelCharacterAt(
 export function drawPixelCharacterFramed(
   ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2,
   x: number, y: number, width: number, height: number, headFramed: boolean,
+  pose: PixelPose = {},
 ): void {
   const top = headFramed ? PIXEL_HEAD.top : PIXEL_BOUNDS.top;
   const bottom = headFramed ? PIXEL_HEAD.bottom : PIXEL_BOUNDS.bottom;
@@ -390,7 +428,7 @@ export function drawPixelCharacterFramed(
   ctx.translate(Math.round(x + width / 2), Math.round(y + height / 2));
   ctx.scale(scale, scale);
   ctx.translate(0, -(top + bottom) / 2);
-  drawPixelCharacter(ctx, appearance);
+  drawPixelCharacter(ctx, appearance, pose);
   ctx.restore();
 }
 

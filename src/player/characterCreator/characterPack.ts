@@ -83,13 +83,51 @@ export const PACK_IDS: Record<LayerCategory, string[]> = {
  * as invalid, so a save or preset that already names one migrates to the default instead of
  * rendering something we have chosen not to ship.
  */
-export const WITHHELD_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
-  top: ['top_crop_tee'],                                  // no crop tops in Featherstone
+/**
+ * Art that must never render, whatever names it. BANNED IDs are invalid, so a save or preset
+ * that references one migrates to the default rather than wearing it.
+ */
+export const BANNED_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
+  top: ['top_crop_tee'],
 };
-export function isWithheld(category: LayerCategory, id: string | null): boolean {
-  return id !== null && (WITHHELD_IDS[category]?.includes(id) ?? false);
+
+/**
+ * Art the picker does not offer à la carte, but which remains VALID.
+ *
+ * Every category is trimmed to eight — exactly one grid page — because sixteen meant a pager
+ * on every category and a wall of near-identical choices. But withholding is not banning:
+ * the presets are hand-designed looks, and making these invalid quietly stripped Freight
+ * Shift of its work shirt, work trousers, safety boots and watch, and Frosty Friday of its
+ * entire club outfit. So a preset or an existing save may still wear these; only the
+ * individual picker and the randomiser skip them. Restoring one is a one-line deletion.
+ */
+export const WITHHELD_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
+  hair: ['hair_textured_quiff', 'hair_undercut', 'hair_shoulder_straight', 'hair_tight_curls',
+    'hair_locs', 'hair_ponytail', 'hair_mohawk', 'hair_asymmetric_sweep'],
+  facial: ['face_boxed_beard', 'face_chinstrap', 'face_long_beard', 'face_cheek_scar',
+    'face_brow_scar', 'face_subtle_eyeliner', 'face_blush', 'face_beauty_mark'],
+  headwear: ['hat_fedora', 'hat_bandana', 'hat_visor', 'hat_backwards_cap', 'hat_trapper',
+    'hat_beret', 'hat_newsboy', 'hat_club_visor'],
+  top: ['top_henley', 'top_sweatshirt', 'top_checked_overshirt',
+    'top_sports_jersey', 'top_work_shirt', 'top_metallic_club', 'top_roll_sleeve'],
+  bottom: ['bottom_relaxed_chinos', 'bottom_work_trousers', 'bottom_denim_shorts',
+    'bottom_athletic_shorts', 'bottom_pencil_skirt', 'bottom_wide_leg',
+    'bottom_club_leather', 'bottom_cargo_skirt'],
+  shoes: ['shoes_lace_boots', 'shoes_loafers', 'shoes_platform_boots', 'shoes_safety',
+    'shoes_skate', 'shoes_smart_trainers', 'shoes_dress_boots', 'shoes_slippers'],
+  outerwear: ['outer_trench', 'outer_utility_vest', 'outer_cardigan', 'outer_wool_coat',
+    'outer_cropped_club', 'outer_varsity', 'outer_zip_hoodie', 'outer_suit_jacket'],
+  accessory: ['acc_aviators', 'acc_stud_earrings', 'acc_pendant', 'acc_chain',
+    'acc_watch', 'acc_face_mask', 'acc_nose_ring', 'acc_brow_piercing'],
+};
+export function isBanned(category: LayerCategory, id: string | null): boolean {
+  return id !== null && (BANNED_IDS[category]?.includes(id) ?? false);
 }
-/** The IDs a category actually offers the player: everything the pack ships, less withheld. */
+/** Not offered individually. Banned art counts as withheld too — it is never offered. */
+export function isWithheld(category: LayerCategory, id: string | null): boolean {
+  return isBanned(category, id) || (id !== null && (WITHHELD_IDS[category]?.includes(id) ?? false));
+}
+/** The IDs a category offers the player: everything the pack ships, less the withheld. */
 export function offeredIds(category: LayerCategory): string[] {
   return PACK_IDS[category].filter(id => !isWithheld(category, id));
 }
@@ -150,7 +188,9 @@ export const COLOR_FIELDS: { field: keyof CharacterAppearanceV2; kind: ColorKind
 
 export function isValidAsset(category: LayerCategory, id: string | null): boolean {
   if (id === null) return OPTIONAL_CATEGORIES.includes(category);
-  return PACK_IDS[category].includes(id) && !isWithheld(category, id);
+  // Withheld art is still VALID — a preset or an old save may legitimately wear it. Only
+  // banned art is rejected, so that it migrates away instead of rendering.
+  return PACK_IDS[category].includes(id) && !isBanned(category, id);
 }
 export function isValidColor(kind: ColorKind, id: string): boolean {
   return PALETTES[kind].some(c => c.id === id);

@@ -100,8 +100,7 @@ try {
   // (correctly) not offered at all — that is the compatibility rule doing its job.
   await tab(page, 'Headwear'); await page.locator('.cc-opt[aria-label="None"]').click();
   await tab(page, 'Hair');
-  await page.locator('#wiz-dots [data-cc-page="1"]').click();
-  await page.waitForTimeout(200);
+  // Categories are curated to a single page, so Afro is on the first page now.
   await page.locator('.cc-opt[aria-label="Afro"]').click();
   await page.waitForTimeout(250);
   await shoot(page, '09a-tall-hair');

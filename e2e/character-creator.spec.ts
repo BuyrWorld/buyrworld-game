@@ -141,7 +141,7 @@ test.describe('character creator', () => {
     await page.locator('#cc-tabs .cc-tab:text-is("Headwear")').click();
     await page.locator('.cc-opt[aria-label="None"]').click();
     await page.locator('#cc-tabs .cc-tab:text-is("Hair")').click();
-    await page.locator('#wiz-dots [data-cc-page="1"]').click();
+    // Each category is curated to a single page now, so there is no second page to reach.
     await page.locator('.cc-opt[aria-label="Afro"]').click();
     expect((await appearance(page)).hair).toBe('hair_afro');
 

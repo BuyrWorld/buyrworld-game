@@ -8,7 +8,7 @@ import {
   assetPath, colorHex, isValidAsset, isValidColor, labelFor,
   hidesHair, headwearConflictsWithHair, resolveCompatibility, availableOptions,
   applyPreset, randomAppearanceV2, ANIMATION_V2_CONTRACT, layerAdjust, HEAD_CATEGORIES, HEAD_ANCHOR,
-  WITHHELD_IDS, isWithheld, offeredIds,
+  WITHHELD_IDS, BANNED_IDS, isWithheld, isBanned, offeredIds,
   type CharacterAppearanceV2, type LayerCategory,
 } from '../src/player/characterCreator/characterPack.ts';
 import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
@@ -427,8 +427,8 @@ describe('Character pack — Animation Pack v2 boundary', () => {
 
 describe('Character pack — withheld options', () => {
   it('does not offer crop tops anywhere the player could reach one', () => {
-    expect(WITHHELD_IDS.top).toContain('top_crop_tee');
-    expect(isWithheld('top', 'top_crop_tee')).toBe(true);
+    expect(BANNED_IDS.top).toContain('top_crop_tee');
+    expect(isWithheld('top', 'top_crop_tee')).toBe(true);   // banned implies never offered
     // The picker must not list it…
     expect(availableOptions('top', DEFAULT_APPEARANCE_V2)).not.toContain('top_crop_tee');
     expect(offeredIds('top')).not.toContain('top_crop_tee');
@@ -515,5 +515,38 @@ describe('Pixel character — 8-bit shape coverage', () => {
     const crown = '-9,-24,18,9';
     expect(drawn(afro)).toContain(crown);
     expect(drawn(hooded)).not.toContain(crown);
+  });
+});
+
+describe('Character pack — curation vs banning', () => {
+  it('offers exactly one grid page per category', () => {
+    // Eight is CC_PER_PAGE, so no category needs a pager. That is the point of the trim.
+    for (const category of ['hair', 'facial', 'headwear', 'top', 'bottom', 'shoes', 'outerwear', 'accessory'] as LayerCategory[])
+      expect(offeredIds(category).length, `${category} should offer one page`).toBe(8);
+  });
+
+  it('withheld art stays VALID so hand-designed presets keep their pieces', () => {
+    // Making these invalid quietly stripped Freight Shift of its work shirt and boots.
+    expect(isWithheld('top', 'top_work_shirt')).toBe(true);
+    expect(isValidAsset('top', 'top_work_shirt')).toBe(true);
+    expect(isBanned('top', 'top_work_shirt')).toBe(false);
+    const freight = PRESETS.find(p => p.id === 'freight_shift')!;
+    const { appearance, notes } = resolveCompatibility({ ...freight, version: 2 } as CharacterAppearanceV2);
+    expect(appearance.top).toBe(freight.top);
+    expect(appearance.shoes).toBe(freight.shoes);
+    expect(notes).toEqual([]);
+  });
+
+  it('every preset survives compatibility untouched', () => {
+    for (const preset of PRESETS) {
+      const { appearance } = resolveCompatibility({ ...preset, version: 2 } as CharacterAppearanceV2);
+      for (const field of ['hair', 'top', 'bottom', 'shoes', 'outerwear', 'headwear', 'accessory', 'facial'] as const)
+        expect(appearance[field], `${preset.id}.${field} must not be substituted`).toBe((preset as any)[field]);
+    }
+  });
+
+  it('banned art is neither offered nor valid, and migrates away', () => {
+    expect(isValidAsset('top', 'top_crop_tee')).toBe(false);
+    expect(offeredIds('top')).not.toContain('top_crop_tee');
   });
 });

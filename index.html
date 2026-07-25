@@ -561,7 +561,11 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 /* No image-rendering:pixelated here — the composite is drawn at a fractional scale, where
    nearest-neighbour reads as crunchy. The canvas backing store is sized to CSS x DPR in
    _ccSizePreviewCanvas, so there is exactly one resample and it is a good one. */
-#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:344px; height:458px; }
+/* Must fit INSIDE .cc-stage (flex-basis 302px) and leave room for the name and the tool
+   buttons below it. At 344x458 the canvas was wider than its own column and the stage stood
+   ~540px tall, so the name and the Randomise/Reset row spilled out of the panel and landed
+   on top of the footer. */
+#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:286px; height:380px; }
 .cc-pv-name{ font-family:'Press Start 2P',monospace; font-size:14px; color:var(--text); letter-spacing:1px; text-align:center; word-break:break-word; max-width:230px; }
 .cc-tools{ display:flex; gap:8px; }
 .cc-tool{ background:var(--panel2); border:1px solid var(--edge); color:var(--dim); font-family:'IBM Plex Mono',monospace; font-size:11px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:all .12s; }

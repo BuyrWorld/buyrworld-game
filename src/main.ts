@@ -11025,7 +11025,8 @@ function _drawTitlePreview(){
     ctx2.beginPath(); ctx2.rect(0, 0, W2, H2); ctx2.clip();
     // Inset a little so the character never touches the pedestal edge.
     const _pad = Math.round(H2 * 0.06);
-    drawPixelCharacterFramed(ctx2, _ap, _pad, _pad, W2 - _pad * 2, H2 - _pad * 2, _face);
+    // t2 is already zeroed when reduced-motion is on, so the breath stops with it.
+    drawPixelCharacterFramed(ctx2, _ap, _pad, _pad, W2 - _pad * 2, H2 - _pad * 2, _face, { t: t2 });
     ctx2.restore();
     _ccPainted = true;
     _ccSetLoading(false);          // nothing to wait for: the character is drawn synchronously
@@ -17057,8 +17058,14 @@ function _animCharPreview(){
   ctx.fillStyle="#9fd6a8"; ctx.fillRect(0,0,W2,H2);
   ctx.fillStyle="#7cbf86"; ctx.fillRect(0,Math.round(H2*0.75),W2,Math.round(H2*0.25));
   for(let _fi=0;_fi<4;_fi++){ ctx.fillStyle=(["#e84060","#ffd666","#f86040","#6fb7ff"] as string[])[_fi]; ctx.beginPath(); ctx.arc(14+_fi*24,Math.round(H2*0.79),3,0,7); ctx.fill(); }
-  ctx.save(); ctx.translate(Math.round(W2/2), H2-16); ctx.scale(3,3);
-  drawPerson(ctx,0,0,plHair(),plShirt(),t2,true,1,null,"down",plSkin(),plTrousers(),null,plGender()==='female',1.0,plHat(),plHatColor(),{...plOpts(),stride:2.4});
+  // The Character tab shows the player walking. Same renderer as the creator and the badge,
+  // driven by the v2 appearance — drawing this from the squashed legacy fields is what made
+  // it disagree with the creator.
+  const _v2c = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : null;
+  ctx.save();
+  if (_v2c) drawPixelCharacterFramed(ctx, _v2c, 0, 6, W2, H2 - 30, false, { t: t2, moving: true });
+  else { ctx.translate(Math.round(W2/2), H2-16); ctx.scale(3,3);
+    drawPerson(ctx,0,0,plHair(),plShirt(),t2,true,1,null,"down",plSkin(),plTrousers(),null,plGender()==='female',1.0,plHat(),plHatColor(),{...plOpts(),stride:2.4}); }
   ctx.restore();
   _charPreviewRaf = requestAnimationFrame(_animCharPreview);
 }
@@ -17075,15 +17082,13 @@ function drawCharPreview(canvasId: string){
   if (!ctx) return;
   const W2 = (cv as HTMLCanvasElement).width, H2 = (cv as HTMLCanvasElement).height;
   ctx.clearRect(0,0,W2,H2);
-  // Character Creator Pack v1: the HUD portrait is a FRONT-FACING still, which is exactly
-  // what v1 covers, so it uses the modular composite. Falls back to the procedural sprite
-  // until the layers have decoded, so the portrait is never an empty box.
+  // The HUD portrait is the player's own face on the name badge, so it must be the SAME
+  // character the creator and the world draw. It used to composite the painted pack art,
+  // which is why the badge kept showing a face the player had never chosen.
   const _v2 = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : null;
-  const _pc = _v2 ? (CC_RENDERER.peek(_v2) || (CC_RENDERER.composite(_v2).then(r=>{ if(r) drawCharPreview(canvasId); }), null)) : null;
-  if (_pc){
+  if (_v2){
     ctx.fillStyle="#141122"; ctx.fillRect(0,0,W2,H2);
-    // Frame the head and shoulders: scale up and anchor the feet well below the canvas.
-    CC_RENDERER.drawComposite(ctx, _pc, Math.round(W2/2), Math.round(H2*3.05), Math.round(H2*3.2));
+    drawPixelCharacterFramed(ctx, _v2, 0, 0, W2, H2, true);
     return;
   }
   ctx.fillStyle="#9fd6a8"; ctx.fillRect(0,0,W2,H2);
