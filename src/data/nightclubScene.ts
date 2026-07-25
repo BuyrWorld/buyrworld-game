@@ -67,15 +67,25 @@ export const NC_ZONES: Record<string, { x: number; y: number }> = {
 };
 
 // Prop placements — normalised anchor (bottom-centre unless noted) + a scale multiplier
-// applied on top of the master→canvas factor. BEST-GUESS coords derived from the zones;
-// these are the numbers to tune once the composite is seen. `layer` orders back→front.
-export interface PropPlace { img: string; x: number; y: number; scale?: number; layer?: number; anchor?: 'bottom'|'center'; }
+// applied on top of the master→canvas factor. The stage group (display, speakers, console)
+// is tuned against the real composite; the rest are still the derived-from-zone estimates.
+// Re-check any change with `node scripts/capture-nightclub.mjs`.
+// `layer` orders back→front among props. A prop with `depth:true` is NOT painted in the
+// prop pass at all — it joins the actor depth sort at its own foot Y, so actors standing
+// behind it are correctly occluded by it (the DJ console is the case that matters: a DJ
+// stands BEHIND his decks, and painting all props before all actors put Frosty in front).
+export interface PropPlace { img: string; x: number; y: number; scale?: number; layer?: number; anchor?: 'bottom'|'center'; depth?: boolean; }
 export const NC_PROPS: PropPlace[] = [
   // back layer — stage + speakers + DJ console
-  { img:'stageDisplay', x:0.5,  y:0.20, scale:1.0, layer:0, anchor:'center' },  // stageDisplay resolved by theme
-  { img:'speaker_left', x:0.36, y:0.30, scale:1.0, layer:1 },
-  { img:'speaker_right',x:0.64, y:0.30, scale:1.0, layer:1 },
-  { img:'dj_console',   x:0.5,  y:0.33, scale:1.0, layer:2 },
+  // The display sits ON the screen wall behind the stage, not on the stage floor.
+  { img:'stageDisplay', x:0.5,  y:0.175, scale:1.0, layer:0, anchor:'center' },  // stageDisplay resolved by theme
+  // Speakers flank the LED wall from OUTSIDE it — at 0.36/0.64 they stood inside the
+  // screen frame and masked the venue name.
+  { img:'speaker_left', x:0.285, y:0.335, scale:1.0, layer:1 },
+  { img:'speaker_right',x:0.715, y:0.335, scale:1.0, layer:1 },
+  // Depth-sorted: Frosty stands at 0.235, above the console's 0.345, so he draws first
+  // and the console lands in front of him — him at the decks, not on top of them.
+  { img:'dj_console',   x:0.5,  y:0.345, scale:1.0, layer:2, depth:true },
   // mid layer — bar, lounge, VIP, photo booth, backstage, noticeboard
   { img:'bar',          x:0.14, y:0.56, scale:1.0, layer:1 },   // bar resolved by shortage state
   { img:'lounge',       x:0.82, y:0.58, scale:1.0, layer:1 },
@@ -90,11 +100,19 @@ export const NC_PROPS: PropPlace[] = [
 ];
 
 // Actors: a fixed foot position (from a zone) + state→clip. Frames are image keys.
+// An actor stands at its zone unless `foot` says otherwise. The two differ when the zone
+// marks where the PLAYER approaches but the actor is properly behind something — Frosty
+// works behind the DJ booth, so his zone (in front of the decks) is not where he stands.
 export interface Clip { frames: string[]; fps: number; loop: boolean; }
-export interface ActorDef { id: string; zone: string; h: number; clips: Record<string, Clip>; }
+export interface ActorDef { id: string; zone: string; h: number; clips: Record<string, Clip>; foot?: { x: number; y: number }; }
 const clip = (frames, fps = 6, loop = true): Clip => ({ frames, fps, loop });
+export function actorFoot(a: ActorDef): { x: number; y: number } {
+  return a.foot || NC_ZONES[a.zone];
+}
 export const NC_ACTORS: ActorDef[] = [
-  { id:'frosty', zone:'frosty', h:34, clips:{
+  // Behind the decks: the console spans logical y 30.8→93.1, so feet at 0.235 (63.5)
+  // leave his head and chest clear above the desk line while the booth hides his legs.
+  { id:'frosty', zone:'frosty', h:34, foot:{ x:0.5, y:0.235 }, clips:{
       idle: clip(['frosty_idle_front'], 1),
       mix:  clip(['frosty_mix_a','frosty_mix_b'], 5),
       talk: clip(['frosty_talk','frosty_idle_front'], 3),

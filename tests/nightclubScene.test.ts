@@ -3,7 +3,7 @@ import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { join } from 'path';
 import {
-  NC_MASTER, NC_IMAGES, NC_ZONES, NC_PROPS, NC_ACTORS,
+  NC_MASTER, NC_IMAGES, NC_ZONES, NC_PROPS, NC_ACTORS, actorFoot,
   themeLighting, themeStageDisplay, ncToPx, ncDepth, pickFrame,
 } from '../src/data/nightclubScene.ts';
 import { CLUB_THEMES } from '../src/data/clubThemes.ts';
@@ -44,6 +44,44 @@ describe('Nightclub v1 scene — layout + model', () => {
       expect(z.y, `zone ${k}.y`).toBeGreaterThanOrEqual(0); expect(z.y).toBeLessThanOrEqual(1);
     }
     for (const p of NC_PROPS) { expect(p.x).toBeGreaterThanOrEqual(0); expect(p.x).toBeLessThanOrEqual(1); expect(p.y).toBeGreaterThanOrEqual(0); expect(p.y).toBeLessThanOrEqual(1); }
+  });
+
+  it('the DJ console is depth-sorted and sits in front of Frosty', () => {
+    const console_ = NC_PROPS.find(p => p.img === 'dj_console')!;
+    expect(console_, 'dj_console prop').toBeTruthy();
+    // Held out of the flat prop pass so it can occlude actors standing behind it.
+    expect(console_.depth).toBe(true);
+    // "In front of" is decided purely by foot Y: the console's must be BELOW Frosty's.
+    const frosty = NC_ACTORS.find(a => a.id === 'frosty')!;
+    expect(ncDepth(console_.y)).toBeGreaterThan(ncDepth(actorFoot(frosty).y));
+  });
+
+  it('Frosty stands behind the decks but his head clears the desk', () => {
+    const frosty = NC_ACTORS.find(a => a.id === 'frosty')!;
+    const console_ = NC_PROPS.find(p => p.img === 'dj_console')!;
+    // Logical-space geometry (the pack master maps to the game's 480×270 interior).
+    const H = 270, m2c = 480 / NC_MASTER.w;
+    const consoleH = 217 * m2c;                       // dj_console.png is 385×217
+    const consoleTop = console_.y * H - consoleH;
+    const feet = actorFoot(frosty).y * H;
+    // Occluded from somewhere up his body — he is genuinely behind the booth…
+    expect(feet).toBeGreaterThan(consoleTop);
+    // …but his head is above the desk line, so the DJ is still visible and readable.
+    expect(feet - frosty.h).toBeLessThan(consoleTop);
+  });
+
+  it('speaker towers flank the stage display without overlapping it', () => {
+    const l = NC_PROPS.find(p => p.img === 'speaker_left')!;
+    const r = NC_PROPS.find(p => p.img === 'speaker_right')!;
+    const display = NC_PROPS.find(p => p.img === 'stageDisplay')!;
+    // Symmetric about the centre line…
+    expect(l.x + r.x).toBeCloseTo(1, 5);
+    // …and outboard of the LED wall, which is what stopped them masking the venue name.
+    expect(l.x).toBeLessThan(0.3);
+    expect(r.x).toBeGreaterThan(0.7);
+    // The display belongs on the screen wall, above the stage floor the speakers stand on.
+    expect(display.y).toBeLessThan(l.y);
+    expect(display.anchor).toBe('center');
   });
 
   it('every actor references a real zone and has an idle clip', () => {

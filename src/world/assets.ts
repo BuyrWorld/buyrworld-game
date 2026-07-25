@@ -3,17 +3,38 @@
 // getSprite() returns null until loaded — callers fall back to canvas drawing.
 
 const _cache = new Map<string, HTMLImageElement | null>();
+// Keys whose image 404'd or failed to decode. Without this a broken path is
+// indistinguishable from "still loading", so a bad asset stays silent forever.
+const _failed = new Set<string>();
 
-export function loadSprite(key: string, src: string): void {
-  if (_cache.has(key)) return;
+// `onSettled` fires once the image has loaded OR failed — it is a "this key will
+// never change again" signal, which is what wave-based loaders need to sequence on.
+// A key that previously FAILED is re-attempted (that is how callers retry). A key that
+// is loaded, or still in flight, is a no-op — for the in-flight case onSettled fires
+// immediately, so only call again for a key you are deliberately retrying.
+export function loadSprite(key: string, src: string, onSettled?: () => void): void {
+  if (_cache.has(key) && !_failed.has(key)) { if (onSettled) onSettled(); return; }
+  _failed.delete(key);
   _cache.set(key, null); // mark as loading; stays null on error (canvas fallback used)
   const img = new Image();
-  img.onload = () => _cache.set(key, img);
+  img.onload = () => { _cache.set(key, img); if (onSettled) onSettled(); };
+  img.onerror = () => {
+    _failed.add(key);
+    // eslint-disable-next-line no-console
+    console.warn(`[assets] failed to load "${key}" from ${src}`);
+    if (onSettled) onSettled();
+  };
   img.src = src;
 }
 
 export function getSprite(key: string): HTMLImageElement | null {
   return _cache.get(key) ?? null;
+}
+
+// True once the key's image errored. Callers that want to distinguish "loading"
+// from "broken" (diagnostics, dev bridges) use this; renderers just fall back.
+export function spriteFailed(key: string): boolean {
+  return _failed.has(key);
 }
 
 // Draw a sprite centred horizontally at cx, bottom edge at bottomY.

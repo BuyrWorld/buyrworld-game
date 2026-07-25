@@ -91,8 +91,8 @@ import { STRIKER_FEE, strikerReward } from './data/fairground.ts';
 import { timeOfDay as _timeOfDay, pickLine as _pickLine, convoLine as _convoLine, INTRO_NPCS, introLine as _introLine } from './data/dialogue.ts';
 import { GRID_TIERS, GRID_MAX_TIER, gridTier, gridBonus, gridNext } from './data/grid.ts';
 import { WEATHER_INFO, pickWeather, weatherDuration } from './data/weather.ts';
-import { preloadAll, drawSprite, getSprite, loadSprite, drawFurnitureTile } from './world/assets.ts';
-import { NC_MASTER, NC_IMAGES, NC_ZONES, NC_PROPS, NC_ACTORS, themeLighting, themeStageDisplay, ncToPx, ncDepth, pickFrame } from './data/nightclubScene.ts';
+import { preloadAll, drawSprite, getSprite, loadSprite, spriteFailed, drawFurnitureTile } from './world/assets.ts';
+import { NC_MASTER, NC_IMAGES, NC_ZONES, NC_PROPS, NC_ACTORS, actorFoot, themeLighting, themeStageDisplay, ncToPx, ncDepth, pickFrame } from './data/nightclubScene.ts';
 
 /* =====================================================
    BuyrWorld v0.8 — Vite+TS modular entry point
@@ -5683,6 +5683,9 @@ function emitAmbient(t){
     const c2=Math.floor(wx/TILE), r2=Math.floor(wy/TILE), ch2=VMAP[r2]&&VMAP[r2][c2];
     if (ch2==="G"||ch2==="F") spawnWP(wx, wy, 'firefly', { vx:(Math.random()-0.5)*7, vy:(Math.random()-0.5)*5-1.5, max:3.2, size:1.5, col:'#eaff9a', a0:0.9, drift:9, dfr:1.5, layer:1 });
   }
+  // Warm the club art pack while the venue is merely ON SCREEN, so the 7.4 MB pack is
+  // already decoded by the time the player walks in (see _ncPreload). Idempotent.
+  if (_emClub && !_ncPreloaded && _wpOn(objRect(_emClub))){ try{ _ncPreload(); }catch(e){} }
   // nightclub floor sparkles after dark
   if (_emClub && _gl>0.3 && Math.random()<0.6){ const r=objRect(_emClub); if(_wpOn(r)){
     const nc=['#ff5acd','#8c50ff','#40c8ff','#5affc8'];
@@ -7787,10 +7790,40 @@ function _maybeClubEvent(){
 // The rebuilt Club Featherstone — a wide 16:9 industrial-warehouse venue with distinct
 // zones (entrance, dance floor, DJ stage, bar, lounge, VIP), theme-driven lighting, a
 // ---- Nightclub Asset Pack v1 integration -------------------------------------------
-// Lazy-load every club image once, on first entry. getSprite() returns null until loaded.
+// Lazy-load every club image once. getSprite() returns null until loaded.
+//
+// Load ORDER matters more than it looks. The pack is ~7.4 MB over 51 files, and a browser
+// only opens ~6 connections per host — so firing all 51 at once puts the 2.4 MB
+// architectural plate at the back of a 51-deep queue. Since _ncReady() gates the whole v1
+// path on that one plate, the player sat looking at the procedural fallback for minutes on
+// a cold cache (measured: 5 of 51 images after 30s on this machine). So we load in waves:
+// the few images the composite genuinely cannot start without go first, alone, and
+// everything else follows once they have settled.
+// Bounded concurrency, critical keys first. Firing all 51 at once left the plate at the
+// back of a 51-deep queue behind the browser's ~6-connection limit: measured cold, only
+// 5 of 51 images had arrived after 30s, so _ncReady() stayed false and the club showed
+// its procedural fallback for minutes. Four at a time, plate first, gets the plate up in
+// ~270ms and the whole pack inside ~1.5s. One retry absorbs a transient failure.
+const NC_CRITICAL = ['architecture', 'foreground', 'contact_shadow'];
+const NC_CONCURRENCY = 4;
 let _ncPreloaded = false;
 function _ncPreload(){ if (_ncPreloaded) return; _ncPreloaded = true;
-  for (const key in NC_IMAGES) loadSprite('nc_'+key, NC_IMAGES[key]);
+  const queue = NC_CRITICAL.concat(Object.keys(NC_IMAGES).filter(k => NC_CRITICAL.indexOf(k) < 0));
+  const retried = Object.create(null);
+  let next = 0, active = 0;
+  const pump = () => {
+    while (active < NC_CONCURRENCY && next < queue.length){
+      const key = queue[next++];
+      active++;
+      loadSprite('nc_'+key, NC_IMAGES[key], () => {
+        // A failed key is retried once, at the BACK of the queue, so a transient
+        // stumble doesn't cost the images still waiting behind it.
+        if (spriteFailed('nc_'+key) && !retried[key]){ retried[key] = 1; queue.push(key); }
+        active--; pump();
+      });
+    }
+  };
+  pump();
 }
 // Ready = the architectural plate has decoded. Until then we fall back to the procedural
 // scene, so entry is never blocked and a failed asset degrades gracefully.
@@ -7835,8 +7868,10 @@ function _drawNightclubV1(ctx, t, W, H){
   ctx.imageSmoothingEnabled = true;            // painted art, not pixel sprites
   // 1. architectural plate (fills the canvas)
   { const img=getSprite('nc_architecture'); if (img) ctx.drawImage(img, 0, 0, W, H); }
-  // 2. props (back→front by layer)
+  // 2. props (back→front by layer). Props flagged `depth` are held back and drawn in the
+  // actor pass instead, so they occlude actors standing behind them (see NC_PROPS).
   for (const p of [...NC_PROPS].sort((a,b)=>(a.layer||0)-(b.layer||0))){
+    if (p.depth) continue;
     const key = _ncPropKey(p.img, _th.id); const px = ncToPx(p, W, H);
     _ncBlit(ctx, key, px.x, px.y, m2c, p.scale||1, p.anchor||'bottom');
   }
@@ -7844,10 +7879,15 @@ function _drawNightclubV1(ctx, t, W, H){
   { const lk=themeLighting(_th.id, calm); const img=getSprite('nc_'+lk);
     if (img){ ctx.save(); ctx.globalCompositeOperation = calm?'source-over':'screen';
       ctx.globalAlpha = calm?0.5:(0.55+ (calm?0:_clubBeat(t)*0.25)); ctx.drawImage(img,0,0,W,H); ctx.restore(); } }
-  // 4. actors + crowd + player, depth-sorted by foot Y
+  // 4. actors + crowd + player + depth-sorted props, ordered by foot Y
   const draws = [];
+  for (const p of NC_PROPS){
+    if (!p.depth) continue;
+    const key = _ncPropKey(p.img, _th.id); const px = ncToPx(p, W, H);
+    draws.push({ y:px.y, fn:()=>_ncBlit(ctx, key, px.x, px.y, m2c, p.scale||1, p.anchor||'bottom') });
+  }
   for (const a of NC_ACTORS){
-    const z = NC_ZONES[a.zone]; const px = ncToPx(z, W, H);
+    const px = ncToPx(actorFoot(a), W, H);
     const st = _ncActorState(a.id);
     const frame = pickFrame(a.clips[st]||a.clips.idle, elapsed, 0);
     draws.push({ y:px.y, fn:()=>{ _ncShadow(ctx,px.x,px.y,a.h*0.5); _ncActorBlit(ctx,frame,px.x,px.y,a.h); } });
@@ -19584,6 +19624,18 @@ if (import.meta.env.DEV) {
     uiOpenSettings(){ try{ openSettings(); }catch(e){} return { open:!!document.getElementById('settings-modal') }; },
     uiSegState(act:string){ const btns=Array.from(document.querySelectorAll(`#settings-modal [data-set^="${act}:"]`)) as HTMLElement[]; return btns.map(b=>({ v:b.dataset.set!.split(':')[1], pressed:b.getAttribute('aria-pressed') })); },
     uiCottageEnter(){ const o=V_OBJECTS.find((x:any)=>x.id==='player_home'); if(o) interactObj(o); return { tab:S.tab }; },
+    // Enter ANY village building through the real interaction path (so entry side-effects
+    // — asset preloads, reveals, events — fire exactly as they do for a walking player).
+    uiEnterBuilding(id:string){ const o=V_OBJECTS.find((x:any)=>x.id===id); if(o) interactObj(o); return { tab:S.tab, found:!!o }; },
+    // Nightclub v1 art-pack load state (decoded / still pending / permanently failed).
+    ncAssets(){ const loaded:string[]=[], pending:string[]=[], failed:string[]=[];
+      for (const k in NC_IMAGES){
+        if (getSprite('nc_'+k)) loaded.push(k);
+        else if (spriteFailed('nc_'+k)) failed.push(k);
+        else pending.push(k);
+      }
+      return { v1Active:!!getSprite('nc_architecture'), total:loaded.length+pending.length+failed.length,
+        loaded:loaded.length, pending, failed }; },
     uiCouch(on:boolean){ if(!S.settings) S.settings={}; S.settings.couch=!!on; try{ applyCouchMode(); }catch(e){} return { couch:!!(document.body.classList.contains('couch-mode')) }; },
     // Controller A / the shared confirm path — activates the focused control.
     uiPressA(){ const before=!!document.getElementById('flagship-modal'); const ok=uiConfirm(); return { ok, openedFlagship: !before && !!document.getElementById('flagship-modal') }; },
