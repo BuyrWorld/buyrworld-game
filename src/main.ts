@@ -8652,18 +8652,58 @@ function drawInterior(t){
     const _hwx = W/2-24 + Math.sin(t*0.25)*6;
     drawPerson(ctx, _hwx, 80, "#3a2a1a", "#2a4a6a", t, false, IP.x >= _hwx ? 1 : -1, null, "down");
   } else if (S.tab==="frost_lodge"){
-    // Frosty's House — Frosty's cosy home: warm timber, a fire, snowy-blue trim
-    room("#3a4650","#4a5a68","#8a6a44","#7a5a34","#20282e");
-    // window with a wintry view
-    ctx.fillStyle="#2a3a4a"; ctx.fillRect(W-40,14,26,20); ctx.fillStyle="#bfe8f7"; ctx.fillRect(W-38,16,22,16);
-    ctx.strokeStyle="#20282e"; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(W-27,16); ctx.lineTo(W-27,32); ctx.moveTo(W-38,24); ctx.lineTo(W-16,24); ctx.stroke();
-    // hearth + fire
-    ctx.fillStyle="#5a4030"; ctx.fillRect(24,60,44,H-84); ctx.fillStyle="#2a1a12"; ctx.fillRect(30,H-40,32,16);
-    const _fl = 0.5+Math.abs(Math.sin(t*6))*0.5; ctx.globalAlpha=_fl; drawEmojiC(ctx,"🔥",46,H-34,16); ctx.globalAlpha=1;
-    drawEmojiC(ctx,"🖼️",46,40,14);
-    // rug, armchair, kettle
-    ctx.fillStyle="#8a3a3a"; ctx.fillRect(W/2-30,H-46,60,20); ctx.fillStyle="#6a2a2a"; ctx.fillRect(W/2-30,H-46,60,3);
-    drawEmojiC(ctx,"🪑",W-52,H-40,15); drawEmojiC(ctx,"🫖",W-30,H-52,11);
+    // Frosty's studio flat — a minimalist 1-bed studio for a 34-yo electronic-music
+    // producer: clean lines, a cool palette, a proper production desk (dual monitors +
+    // PC + synth + studio monitors), a low platform bed and vinyl on the wall. The
+    // interactive radio and Frosty himself are drawn below.
+    room("#242c38","#2f3948","#5b606a","#565b65","#151a22");     // charcoal walls, concrete floor
+    // back wall — acoustic foam panels (wedge grid)
+    for (let px=10; px<W-58; px+=16){ for (let py=8; py<42; py+=10){
+      ctx.fillStyle = ((px+py)>>3)%2 ? "#2a333f" : "#222a34"; ctx.fillRect(px,py,14,8);
+      ctx.fillStyle="rgba(0,0,0,.18)"; ctx.fillRect(px,py+7,14,1);
+    }}
+    // window (wintry view), top-right
+    ctx.fillStyle="#1a2430"; ctx.fillRect(W-42,12,30,24); ctx.fillStyle="#bfe8f7"; ctx.fillRect(W-40,14,26,20);
+    ctx.fillStyle="#8fc9e0"; ctx.fillRect(W-40,26,26,8);
+    ctx.strokeStyle="#151a22"; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(W-27,14); ctx.lineTo(W-27,34); ctx.moveTo(W-40,24); ctx.lineTo(W-14,24); ctx.stroke();
+    // framed records on the wall (top-left)
+    for (const [rx,rc] of [[92,"#d8b048"],[112,"#c0c4cc"]] as [number,string][]){
+      ctx.fillStyle="#11151b"; ctx.fillRect(rx,10,16,16); ctx.fillStyle=rc; ctx.beginPath(); ctx.arc(rx+8,18,6,0,7); ctx.fill();
+      ctx.fillStyle="#11151b"; ctx.beginPath(); ctx.arc(rx+8,18,1.5,0,7); ctx.fill();
+    }
+    // --- production desk (centre-right, against the back wall) ---
+    const dX=142, dY=56, dW=136;
+    ctx.fillStyle="#3a2f26"; ctx.fillRect(dX,dY+18,dW,6);        // desk top
+    ctx.fillStyle="#2c231c"; ctx.fillRect(dX+4,dY+24,6,40); ctx.fillRect(dX+dW-10,dY+24,6,40);  // legs
+    // dual monitors with a live DAW waveform
+    for (let m=0;m<2;m++){ const mx=dX+16+m*60, my=dY-16;
+      ctx.fillStyle="#0a0e14"; ctx.fillRect(mx,my,52,30); ctx.fillStyle="#0e1622"; ctx.fillRect(mx+2,my+2,48,26);
+      for (let i=0;i<22;i++){ const hh=2+Math.abs(Math.sin(t*4 + i*0.6 + m))*11; ctx.fillStyle=i%2?"#3ac0ff":"#2a86d0"; ctx.fillRect(mx+3+i*2, my+15-hh/2, 1, hh); }
+      ctx.fillStyle="#1a2230"; ctx.fillRect(mx+23,my+30,6,4); }
+    // PC tower with a glowing fan
+    ctx.fillStyle="#15191f"; ctx.fillRect(dX+dW-2,dY+16,14,48); ctx.strokeStyle="#2a3340"; ctx.strokeRect(dX+dW-2,dY+16,14,48);
+    ctx.fillStyle=`rgba(58,192,255,${(0.4+Math.abs(Math.sin(t*3))*0.45).toFixed(2)})`; ctx.beginPath(); ctx.arc(dX+dW+5,dY+30,2.5,0,7); ctx.fill();
+    // MIDI keyboard / synth on the desk front edge
+    ctx.fillStyle="#1a1f26"; ctx.fillRect(dX+20,dY+12,92,8);
+    for (let k=0;k<22;k++){ ctx.fillStyle="#e8ecf0"; ctx.fillRect(dX+22+k*4,dY+13,3,6); if([1,2,4,5,6].includes(k%7)){ ctx.fillStyle="#11151b"; ctx.fillRect(dX+22+k*4+2,dY+13,2,4);} }
+    // studio monitor speakers on stands, either side of the desk
+    for (const sx of [dX-18, dX+dW+2]){ ctx.fillStyle="#14181e"; ctx.fillRect(sx,dY,14,22);
+      ctx.fillStyle="#0a0d12"; ctx.beginPath(); ctx.arc(sx+7,dY+8,4,0,7); ctx.fill(); ctx.beginPath(); ctx.arc(sx+7,dY+16,2.5,0,7); ctx.fill();
+      ctx.fillStyle="#3ac0ff"; ctx.fillRect(sx+11,dY+3,1.5,1.5);
+      ctx.fillStyle="#2a2620"; ctx.fillRect(sx+5,dY+22,4,16); }
+    // desk chair, then headphones on a hook
+    ctx.fillStyle="#1a1f26"; ctx.fillRect(dX+dW/2-9,dY+42,18,4); ctx.fillRect(dX+dW/2-8,dY+24,16,18);
+    drawEmojiC(ctx,"🎧",dX-26,dY-2,13);
+    // --- low platform bed (left) ---
+    const bX=12, bY=118, bW=78, bH=38;
+    ctx.fillStyle="#20252d"; ctx.fillRect(bX,bY+bH-6,bW,6);
+    ctx.fillStyle="#38414e"; ctx.fillRect(bX,bY,bW,bH-4);
+    ctx.fillStyle="#454f5e"; ctx.fillRect(bX,bY,bW,6);
+    ctx.fillStyle="#e6ebf2"; ctx.fillRect(bX+6,bY-4,22,10);
+    ctx.fillStyle="#3ac0ff"; ctx.fillRect(bX,bY,3,bH-4);
+    // minimalist rug + a corner plant
+    ctx.fillStyle="#2a3038"; ctx.fillRect(W/2-24,H-40,70,22); ctx.strokeStyle="#3ac0ff"; ctx.lineWidth=1; ctx.strokeRect(W/2-22,H-38,66,18);
+    drawEmojiC(ctx,"🪴",22,H-22,13);
     // Frosty's diegetic radio on a side table (clickable — see _radioHotspot)
     const _rh = _radioHotspot();
     ctx.fillStyle="#3a2a1a"; ctx.fillRect(_rh.x-2, _rh.y+ _rh.h-4, _rh.w+4, 5);   // little table shelf
@@ -8675,9 +8715,9 @@ function drawInterior(t){
     if (_radioOn){ ctx.globalAlpha=0.4+Math.abs(Math.sin(t*4))*0.4; drawEmojiC(ctx,"🎵",_rh.x+_rh.w+7,_rh.y-6,9); ctx.globalAlpha=1; }
     else if (_radioIsUnlocked()){ ctx.globalAlpha=0.5+Math.abs(Math.sin(t*2))*0.3; drawEmojiC(ctx,"👆",_rh.x+_rh.w+7,_rh.y+2,9); ctx.globalAlpha=1; }
     // Frost is home in the evenings/at night; out and about by day. When home he strolls
-    // around the lodge (kettle, hearth, radio, chart table) rather than standing still.
+    // the open floor of the studio (never through the desk or bed) rather than standing.
     if (isNight() || gameHour() >= 18.5){
-      const _wps = [[W*0.5,H-52],[W*0.36,H-64],[W-64,H-46],[W*0.6,H-58],[W*0.46,96]];
+      const _wps = [[160,150],[122,138],[236,150],[196,146],[150,116]];
       const fw = _residentWander('frost_lodge', _wps, 0.65);
       drawPerson(ctx, Math.round(fw.x), Math.round(fw.y), "#17161a", "#bfe8f7", t, fw.moving, fw.facing, null, fw.moving?(fw.facing>=0?"right":"left"):"down", null, null, null, false);
       drawEmojiC(ctx,"❄️", Math.round(fw.x)+12, Math.round(fw.y)-14, 10);
@@ -16856,7 +16896,7 @@ function renderMain(){
     else if (S.tab==="police_cell") m.innerHTML = _withRoom("🚔 Holding Cell — Featherstone Constabulary", renderPoliceCellPanel());
     else if (S.tab==="notice_board") m.innerHTML = _withRoom("📋 Village Notice Board", renderNoticeBoard());
     else if (S.tab==="harbour_office") m.innerHTML = _withRoom("⚓ Harbourmaster's Office", renderHarbourOffice());
-    else if (S.tab==="frost_lodge") m.innerHTML = _withRoom("🏡 Frosty's House", `<div class="panel" style="padding:10px"><h3 style="margin:0 0 6px;font-size:14px">🏡 Frosty's House</h3><p style="color:var(--dim);font-size:12px;margin:0">Frosty's cosy home. He's here in the evenings and after dark — pop in for a warm welcome and a hand with anything you're stuck on. By day he's out and about the valley.</p></div>`);
+    else if (S.tab==="frost_lodge") m.innerHTML = _withRoom("🏡 Frosty's Studio", `<div class="panel" style="padding:10px"><h3 style="margin:0 0 6px;font-size:14px">🏡 Frosty's Studio Flat</h3><p style="color:var(--dim);font-size:12px;margin:0">A minimalist one-bed studio — a producer's desk, studio monitors and vinyl on the wall. Frosty's here in the evenings and after dark, tinkering with a track between bits of advice. By day he's out and about the valley.</p></div>`);
     else if (S.tab==="boat_hire") m.innerHTML = _withRoom("⛵ Featherstone Boat Hire", renderBoatHire());
     else if (S.tab==="fishmonger_wh") m.innerHTML = _withRoom("🐟 Pearl's Fish Warehouse", renderFishmongerWH());
     else if (S.tab==="home"){
