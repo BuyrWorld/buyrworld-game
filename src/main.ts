@@ -3511,6 +3511,28 @@ function interactObj(o){
 }
 // Map a world NPC id to its social/dialogue profile id (Frosty wanders as "frost").
 function _socNpcId(worldId){ return worldId === 'frost' ? 'frosty' : worldId; }
+// Every NPC is chattable: even those without an authored dialogue profile get a spoken
+// quip line on their card, plus a "say more" that re-rolls — so tapping any villager
+// feels like a chat, not a dead info panel.
+let _openNpcQuips: string[] = [];
+const _NPC_SMALL_TALK = [
+  "Lovely day in the valley, isn't it?", "Keeping busy? Same here.", "Mind how you go now.",
+  "The market's been lively lately.", "Grand to see a new face about.", "Stay frosty out there!",
+  "I hear the contracts are paying well.", "Weather's been kind to the gardens.",
+];
+function _npcQuip(npc){
+  const pool = (npc && npc.quips && npc.quips.length) ? npc.quips : _NPC_SMALL_TALK;
+  return pool[Math.floor(Math.random()*pool.length)];
+}
+function _npcQuipHtml(npc){
+  _openNpcQuips = (npc && npc.quips && npc.quips.length) ? npc.quips.slice() : _NPC_SMALL_TALK.slice();
+  return `<div class="vp-quip">"${esc(_npcQuip(npc))}"</div>`;
+}
+(globalThis as any)._npcSayMore = function(){
+  const card = document.getElementById("villager-profile-modal");
+  const q = card && card.querySelector(".vp-quip");
+  if (q && _openNpcQuips.length) q.textContent = `"${_openNpcQuips[Math.floor(Math.random()*_openNpcQuips.length)]}"`;
+};
 function showWandererProfile(w){
   if (!S.npcMet){ S.npcMet = true; }   // Task 9: "First Hello" journal milestone
   // Important NPCs (those with an authored dialogue profile) open the cinematic
@@ -3526,7 +3548,7 @@ function showWandererProfile(w){
   if (p.children && p.children.length) rows += `<div class="vp-row"><span class="vp-lbl">Children</span><span class="vp-val">${p.children.join(", ")}</span></div>`;
   const el = document.createElement("div");
   el.id = "villager-profile-modal";
-  el.innerHTML = `<div class="vp-card"><div class="vp-name">${w.n}</div>${rows}<button class="vp-close" onclick="document.getElementById('villager-profile-modal').remove()">✕</button></div>`;
+  el.innerHTML = `<div class="vp-card"><div class="vp-name">${w.n}</div>${_npcQuipHtml(w)}${rows}<button class="vp-more" onclick="_npcSayMore()">💬 Say more</button><button class="vp-close" onclick="document.getElementById('villager-profile-modal').remove()">✕</button></div>`;
   document.body.appendChild(el);
 }
 function _scheduleStr(phase, workKind){
@@ -3557,7 +3579,7 @@ function showVillagerProfile(v){
   rows += `<div class="vp-schedule">${_scheduleStr(v.phase, v.workKind)}</div>`;
   const el = document.createElement("div");
   el.id = "villager-profile-modal";
-  el.innerHTML = `<div class="vp-card"><div class="vp-name">${v.n}</div>${rows}<button class="vp-close" onclick="document.getElementById('villager-profile-modal').remove()">✕</button></div>`;
+  el.innerHTML = `<div class="vp-card"><div class="vp-name">${v.n}</div>${_npcQuipHtml(v)}${rows}<button class="vp-more" onclick="_npcSayMore()">💬 Say more</button><button class="vp-close" onclick="document.getElementById('villager-profile-modal').remove()">✕</button></div>`;
   document.body.appendChild(el);
 }
 // ============================================================================
@@ -7099,7 +7121,10 @@ function drawVillage(t){
         if (cx > -5 && cx < 105 && cy > -5 && cy < 100){
           const inR = _inRangeOf(_chip);
           const ready = _selected && inR;                    // tappable confirm
-          const nm = _targetName(_chip);
+          // Use the real name only — never the verb-fallback, or a nameless target (a
+          // tree) would render "Chop · Chop". Also skip a name identical to the verb.
+          const _rawNm = _chip.name || '';
+          const nm = (_rawNm && _rawNm !== _chip.verb) ? _rawNm : '';
           const body = ready ? `▶ ${esc(_chip.verb)}${nm?` ${esc(nm)}`:''}` : `${esc(_chip.verb)}${nm?` · ${esc(nm)}`:''}`;
           html += `<div class="vchip${ready?' vchip-ready':''}"${ready?' data-vconfirm="1"':''} style="left:${cx.toFixed(1)}%;top:${cy.toFixed(1)}%">${body}</div>`;
         }
