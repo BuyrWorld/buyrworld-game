@@ -4,12 +4,13 @@
 //  - Colours arrive as PALETTE IDS and are resolved here, so saves stay ID-only.
 //  - Draw order is read from the manifest's renderOrder rather than hard-coded, so the
 //    pack stays the source of truth.
-//  - Adds a composite cache keyed on the appearance, plus a generation counter so a slow
-//    load for a superseded selection can never paint over a newer one (race guard).
+//  - Adds a composite cache keyed on the appearance. Staleness is resolved by the caller
+//    comparing appearanceKey, not inside composite(), so concurrent requests (the preview
+//    and a grid of option thumbnails) cannot cancel one another.
 //  - Adds a synchronous `peek` path so the game loop can draw the last good composite
 //    every frame without awaiting anything.
 import {
-  CHARACTER_FRAME, RENDER_ORDER, PACK_IDS, TINTING, HEAD_ANCHOR, HEAD_CATEGORIES,
+  CHARACTER_FRAME, RENDER_ORDER, PACK_IDS, TINTING, HEAD_ANCHOR, FACE_ANCHOR, HEAD_CATEGORIES,
   assetPath, colorHex, hidesHair, layerAdjust,
   type CharacterAppearanceV2, type LayerCategory, type LayerAdjust,
 } from './characterPack.ts';
@@ -25,14 +26,59 @@ const REFERENCE_WIDTH = 158;
  * refusing to span a row where there are two legs rather than a trunk.
  */
 const TRUNK_BOTTOM = 300;
-/** Lightness the reconstructed trunk eases between, matching the bodies' torso shading. */
-const TRUNK_LIGHT_TOP = 0.66, TRUNK_LIGHT_BOTTOM = 0.58;
+/**
+ * Lightness the reconstructed trunk eases between, as a MULTIPLE of the chosen skin tone's
+ * own lightness — so the trunk tracks the palette instead of being pinned to a light-skin
+ * value. Slightly above the tone at the top, slightly below at the waist.
+ */
+const TRUNK_LIGHT_TOP = 1.04, TRUNK_LIGHT_BOTTOM = 0.92;
 /**
  * Widest row the trunk reconstruction will accept. The torso contour breaks in places; when
  * it does, the outward scan runs on and finds an arm, and filling that span welds the arms
  * to the body. No authored torso is this wide, so an over-wide span means the scan escaped.
  */
 const MAX_TRUNK_SPAN = 150;
+/**
+ * Which point in the body's skin-lightness distribution the palette swatch describes. 0.75
+ * treats the swatch as lit skin rather than the shadow-inclusive average, so the pale tones
+ * keep their modelling. Lower it and everything darkens; raise it and the pale end washes out.
+ */
+const SKIN_ANCHOR_PERCENTILE = 0.75;
+/** Lightness ratio treated as the brightest highlight; beyond this the easing is capped. */
+const SKIN_MAX_GAIN = 1.45;
+/** How far the brightest highlight travels toward white. Below 1 so lit skin stays skin. */
+const SKIN_HIGHLIGHT_STRENGTH = 0.55;
+/**
+ * Facial alignment, derived from landmarks rather than from the width-based calibration.
+ *
+ * The width-derived table treated facial layers like hair — scale to fit the skull, pivot on
+ * the crown — and that is the wrong model for something attached to the jaw: an 0.8 scale
+ * about the crown dragged every beard up over the eyes.
+ *
+ * Landmarks instead. Measured on the art, the eyeliner strokes centre on y88 and the lipstick
+ * on y132.5. Measured on the bodies (the dark islands in the face: brows, eyes, mouth) the
+ * eyes sit at y73 and the mouth at y111. Two points fix a scale and an offset, so both
+ * numbers below are computed, not tuned.
+ *
+ * KNOWN LIMIT: this can only be right vertically. The art's eyes are 78px apart while the
+ * bodies' are 27px, so no uniform scale places both the eye line and the eye SPACING — the
+ * pack's facial art is drawn for a wider head than its own bodies. Beards, stubble and
+ * moustaches key off the jaw and mouth and land correctly; eyeliner and blush stay too far
+ * out. Fixing that properly needs the art re-cut, not a different transform.
+ */
+const FACIAL_ART_EYES = 88, FACIAL_ART_MOUTH = 132.5;
+const FACIAL_BODY_EYES = 73, FACIAL_BODY_MOUTH = 111;
+const FACIAL_SCALE = (FACIAL_BODY_MOUTH - FACIAL_BODY_EYES) / (FACIAL_ART_MOUTH - FACIAL_ART_EYES);
+const FACIAL_OFFSET_Y = FACIAL_BODY_MOUTH - FACIAL_SCALE * FACIAL_ART_MOUTH;
+/** Alpha above which a pixel counts as solid art rather than a soft edge. */
+const ALPHA_SOLID = 128;
+/**
+ * Safety cap: a detached scrap larger than this share of the hair is left alone, on the
+ * assumption it is intentional. The real strays are 1–8%.
+ */
+const STRAY_AREA_RATIO = 0.25;
+/** Pixels of slack when asking whether a blob touches the main mass. */
+const STRAY_GAP = 2;
 /** Garment categories that follow shoulder width (manifest `fit.scaleCategories`). */
 const SCALED: LayerCategory[] = ['bottom', 'shoes', 'top', 'outerwear'];
 /** Only these accessories track body width (manifest `fit.conditionalScaleCategories`). */
@@ -73,6 +119,65 @@ function hslToRgb(hue: number, saturation: number, lightness: number): [number, 
     Math.round(hueToRgb(p, q, hue - 1 / 3) * 255),
   ];
 }
+/**
+ * Erase detached scraps from a head layer, in place.
+ *
+ * Three hair layers ship with a stray mark floating well below the hairline — afro (249px),
+ * tight_curls (471px) and box_braids (124px) — which composites as a dark smear across the
+ * character's chest.
+ *
+ * The rule is deliberately narrow, because the obvious ones are wrong. Relative area fails:
+ * face_freckles' dots are 66–83% of its largest component, and blush, chinstrap and the
+ * eyeliners are likewise built from separate small marks. Absolute area fails too:
+ * hat_fedora's brim is a detached 138px island. So this only considers HAIR, and only removes
+ * a component that is disconnected from the main mass AND lies entirely below it — a scrap
+ * hanging under the hairline, which is exactly the defect and nothing else. A ponytail's tail
+ * overlaps the main bounding box and is never a candidate.
+ */
+function despeckle(image: ImageData): void {
+  const { width: w, height: h, data } = image;
+  const label = new Int32Array(w * h).fill(-1);
+  const areas: number[] = [];
+  const boxes: [number, number, number, number][] = [];   // minX, minY, maxX, maxY
+  const stack: number[] = [];
+
+  for (let start = 0; start < w * h; start++) {
+    if (label[start] !== -1 || data[start * 4 + 3] <= ALPHA_SOLID) continue;
+    const id = areas.length;
+    let area = 0, minX = w, minY = h, maxX = 0, maxY = 0;
+    stack.push(start);
+    label[start] = id;
+    while (stack.length) {
+      const p = stack.pop()!;
+      const x = p % w, y = (p - x) / w;
+      area++;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (x > 0) { const n = p - 1; if (label[n] === -1 && data[n * 4 + 3] > ALPHA_SOLID) { label[n] = id; stack.push(n); } }
+      if (x < w - 1) { const n = p + 1; if (label[n] === -1 && data[n * 4 + 3] > ALPHA_SOLID) { label[n] = id; stack.push(n); } }
+      if (y > 0) { const n = p - w; if (label[n] === -1 && data[n * 4 + 3] > ALPHA_SOLID) { label[n] = id; stack.push(n); } }
+      if (y < h - 1) { const n = p + w; if (label[n] === -1 && data[n * 4 + 3] > ALPHA_SOLID) { label[n] = id; stack.push(n); } }
+    }
+    areas.push(area);
+    boxes.push([minX, minY, maxX, maxY]);
+  }
+  if (areas.length < 2) return;
+
+  let main = 0;
+  for (let i = 1; i < areas.length; i++) if (areas[i] > areas[main]) main = i;
+  const [mx0, my0, mx1, my1] = boxes[main];
+  const doomed = new Set<number>();
+  for (let i = 0; i < areas.length; i++) {
+    if (i === main || areas[i] > areas[main] * STRAY_AREA_RATIO) continue;
+    const [x0, y0, x1, y1] = boxes[i];
+    const touches = x1 >= mx0 - STRAY_GAP && x0 <= mx1 + STRAY_GAP
+                 && y1 >= my0 - STRAY_GAP && y0 <= my1 + STRAY_GAP;
+    if (!touches && y0 > my1) doomed.add(i);          // detached AND hanging below the hair
+  }
+  if (!doomed.size) return;
+  for (let p = 0; p < w * h; p++) if (doomed.has(label[p])) data[p * 4 + 3] = 0;
+}
+
 function makeCanvas(): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = CHARACTER_FRAME.width;
@@ -80,11 +185,17 @@ function makeCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
-/** Stable cache key — two identical appearances must produce one cache entry. */
+/**
+ * Stable cache key — two identical appearances must produce one cache entry, and two
+ * DIFFERENT ones must never share. headwearColor and shoesColor were missing here when they
+ * were introduced, so recolouring a hat or shoes returned the previously cached composite
+ * and the change silently did nothing.
+ */
 export function appearanceKey(a: CharacterAppearanceV2): string {
   return [
     a.body, a.hair, a.top, a.bottom, a.shoes, a.outerwear, a.headwear, a.accessory, a.facial,
     a.skinColor, a.hairColor, a.topColor, a.bottomColor, a.outerwearColor,
+    a.headwearColor ?? '', a.shoesColor ?? '',
   ].join('|');
 }
 
@@ -92,8 +203,6 @@ export class LayeredCharacterRenderer {
   private readonly imageCache = new Map<string, Promise<HTMLImageElement>>();
   private readonly tintCache = new Map<string, HTMLCanvasElement>();
   private readonly compositeCache = new Map<string, HTMLCanvasElement>();
-  /** Bumped on every composite request; a stale async result is discarded. */
-  private generation = 0;
   private failed = false;
 
   /** Composed images are small and bounded by what the player actually tries on. */
@@ -150,6 +259,7 @@ export class LayeredCharacterRenderer {
       const [r, g, b] = hslToRgb(target[0], Math.max(0.24, target[1] * TINTING.defaultStrength), lightness);
       data[i] = r; data[i + 1] = g; data[i + 2] = b;
     }
+    if (category === 'hair') despeckle(imageData);
     context.putImageData(imageData, 0, 0);
     this.tintCache.set(key, canvas);
     return canvas;
@@ -177,15 +287,59 @@ export class LayeredCharacterRenderer {
     const maskData = maskContext.getImageData(0, 0, maskCanvas.width, maskCanvas.height).data;
     const target = rgbToHsl(...hexToRgb(hex));
 
+    // The pack's skin masks are LUMINANCE masks: fully opaque everywhere, with skin
+    // painted white and everything else black. Testing mask alpha (as the pack's own
+    // reference renderer does) is therefore always true, which tints the whole body —
+    // eyes, brows and lips included. Test the mask's brightness instead.
+    const isSkin = (i: number) => data[i + 3] !== 0 && maskData[i] >= 128;
+
+    // Pass 1: what lightness is this body's LIT skin painted at? Anchoring on the mean
+    // pulls shadows into the average and renders the pale tones as featureless white faces,
+    // because a palette swatch describes skin in the light, not skin averaged with its own
+    // shadows. A high percentile is the lit midtone, which is what the swatch means.
+    const histogram = new Int32Array(256);
+    let count = 0;
     for (let i = 0; i < data.length; i += 4) {
-      // The pack's skin masks are LUMINANCE masks: fully opaque everywhere, with skin
-      // painted white and everything else black. Testing mask alpha (as the pack's own
-      // reference renderer does) is therefore always true, which tints the whole body —
-      // eyes, brows and lips included. Test the mask's brightness instead.
-      if (!data[i + 3] || maskData[i] < 128) continue;     // outside the skin mask → untouched
+      if (!isSkin(i)) continue;
+      histogram[Math.round(rgbToHsl(data[i], data[i + 1], data[i + 2])[2] * 255)]++;
+      count++;
+    }
+    let seen = 0, anchor = 153;
+    const wanted = count * SKIN_ANCHOR_PERCENTILE;
+    for (let v = 0; v < 256; v++) { seen += histogram[v]; if (seen >= wanted) { anchor = v; break; } }
+    const sourceLightness = count ? anchor / 255 : 0.6;
+
+    // Previously only hue and saturation came from the palette and the SOURCE pixel's
+    // lightness was kept, so every tone rendered at the base art's lightness — brown, deep,
+    // dark and ebony all came out as pale skin with a slight hue shift.
+    //
+    // Tint by luminance RATIO in RGB rather than by rebuilding the pixel in HSL. Working in
+    // HSL forced every skin pixel to the swatch's lightness, and because HSL lightness is not
+    // perceptual, porcelain (L=0.82) flattened the face to a featureless pale mask whatever
+    // curve was used. Scaling the palette colour by how light this pixel is relative to lit
+    // skin instead lands the swatch exactly on the lit areas and lets shadow and highlight
+    // fall out of the art's own modelling — which is the part worth preserving.
+    const [baseR, baseG, baseB] = hexToRgb(hex);
+    const anchorLightness = Math.max(0.04, sourceLightness);
+
+    for (let i = 0; i < data.length; i += 4) {
+      if (!isSkin(i)) continue;
       const [, , lightness] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
-      const [r, g, b] = hslToRgb(target[0], Math.max(0.18, target[1] * 0.82), lightness);
-      data[i] = r; data[i + 1] = g; data[i + 2] = b;
+      const ratio = lightness / anchorLightness;
+      if (ratio <= 1) {
+        // Shadow: a straight multiply, which cannot clip and keeps the hue exactly.
+        data[i] = Math.round(baseR * ratio);
+        data[i + 1] = Math.round(baseG * ratio);
+        data[i + 2] = Math.round(baseB * ratio);
+      } else {
+        // Highlight: ease toward white instead of multiplying. Multiplying a pale swatch
+        // clips its strongest channel first (porcelain's red), which desaturates the lit
+        // areas to a flat white mask — the face washing out while the arms looked correct.
+        const t = Math.min(1, (ratio - 1) / (SKIN_MAX_GAIN - 1)) * SKIN_HIGHLIGHT_STRENGTH;
+        data[i] = Math.round(baseR + (255 - baseR) * t);
+        data[i + 1] = Math.round(baseG + (255 - baseG) * t);
+        data[i + 2] = Math.round(baseB + (255 - baseB) * t);
+      }
     }
     context.putImageData(imageData, 0, 0);
     this.tintCache.set(key, canvas);
@@ -246,7 +400,7 @@ export class LayeredCharacterRenderer {
       const t = lastY === firstY ? 0 : (y - firstY) / (lastY - firstY);
       const [r, g, b] = hslToRgb(
         target[0], Math.max(0.18, target[1] * 0.82),
-        TRUNK_LIGHT_TOP + (TRUNK_LIGHT_BOTTOM - TRUNK_LIGHT_TOP) * t,
+        Math.max(0.03, Math.min(0.97, target[2] * (TRUNK_LIGHT_TOP + (TRUNK_LIGHT_BOTTOM - TRUNK_LIGHT_TOP) * t))),
       );
       for (let x = left; x <= right; x++) {
         const i = (y * w + x) * 4;
@@ -270,14 +424,26 @@ export class LayeredCharacterRenderer {
    * Scaling about the head (rather than the frame) is what keeps a shrunk beard on the jaw
    * and a shrunk hairstyle on the skull instead of drifting toward the frame centre.
    */
-  private drawHead(context: CanvasRenderingContext2D, source: CanvasImageSource, adjust: LayerAdjust): void {
+  private drawHead(
+    context: CanvasRenderingContext2D, source: CanvasImageSource,
+    adjust: LayerAdjust, anchor: { x: number; y: number },
+  ): void {
     const { scale, dx, dy = 0 } = adjust;
     if (scale === 1 && !dx && !dy) { context.drawImage(source, 0, 0); return; }
     const w = CHARACTER_FRAME.width * scale, h = CHARACTER_FRAME.height * scale;
     // Keep the anchor fixed: anchor = anchor*scale + offset  ⇒  offset = anchor*(1 - scale)
-    const x = HEAD_ANCHOR.x * (1 - scale) + dx;
-    const y = HEAD_ANCHOR.y * (1 - scale) + dy;
+    const x = anchor.x * (1 - scale) + dx;
+    const y = anchor.y * (1 - scale) + dy;
     context.drawImage(source, x, y, w, h);
+  }
+
+  /**
+   * Beards, stubble, eyeliner and cheek marks, mapped onto the body's face by landmark.
+   * Uniform scale about the head's centre line, since the art is already centred there.
+   */
+  private drawFacial(context: CanvasRenderingContext2D, source: CanvasImageSource): void {
+    const w = CHARACTER_FRAME.width * FACIAL_SCALE, h = CHARACTER_FRAME.height * FACIAL_SCALE;
+    context.drawImage(source, HEAD_ANCHOR.x * (1 - FACIAL_SCALE), FACIAL_OFFSET_Y, w, h);
   }
 
   /**
@@ -324,7 +490,6 @@ export class LayeredCharacterRenderer {
     const cached = this.compositeCache.get(key);
     if (cached) return cached;
 
-    const mine = ++this.generation;
     const output = makeCanvas();
     const context = output.getContext('2d')!;
     context.imageSmoothingEnabled = false;                 // pixel art — never interpolate
@@ -348,7 +513,13 @@ export class LayeredCharacterRenderer {
         const layer = await this.tintNeutral(category, id, this.tintFor(category, appearance));
         // Head-attached layers use the calibration table and the head anchor; everything
         // else uses the manifest's body-width fit about the frame centre.
-        if (HEAD_CATEGORIES.includes(category)) { this.drawHead(context, layer, layerAdjust(id)); continue; }
+        // Facial layers are aligned from landmarks; hair and hats use the width calibration
+        // about the crown, which is the right model for something sitting on the skull.
+        if (category === 'facial') { this.drawFacial(context, layer); continue; }
+        if (HEAD_CATEGORIES.includes(category)) {
+          this.drawHead(context, layer, layerAdjust(id), HEAD_ANCHOR);
+          continue;
+        }
 
         let scaleX = 1;
         if (SCALED.includes(category)) scaleX = fit;
@@ -362,9 +533,11 @@ export class LayeredCharacterRenderer {
       this.failed = true;
       return null;
     }
-    // A newer selection landed while we were loading — discard rather than paint stale art.
-    if (mine !== this.generation) return null;
-
+    // NOTE: this used to discard its own result when a newer composite() call had started,
+    // to stop stale art painting over the preview. But thumbnail() composites through here
+    // too, so a grid of option thumbnails cancelled itself and cells came back empty at
+    // random. Staleness is the CALLER's question — the preview asks it via compositeKey —
+    // so always finish and cache the work.
     this.compositeCache.set(key, output);
     if (this.compositeCache.size > this.maxComposites) {
       const oldest = this.compositeCache.keys().next().value;
@@ -385,12 +558,13 @@ export class LayeredCharacterRenderer {
   ): boolean {
     const scale = renderedHeight / CHARACTER_FRAME.height;
     context.save();
-    // Nearest-neighbour is right only at integer scales. At the fractional scales the
-    // preview actually uses (~0.9), it drops pixel rows unevenly and reads as crunchy —
-    // high-quality filtering is what keeps this detailed painted art crisp.
-    const integerScale = Math.abs(scale - Math.round(scale)) < 0.001;
-    context.imageSmoothingEnabled = !integerScale;
-    if (!integerScale) context.imageSmoothingQuality = 'high';
+    // Filtering choice by direction, not by integer-ness. Enlarging this art with bilinear
+    // filtering is what made the skin look blurred — on a HiDPI screen the preview upscales
+    // by ~1.8 and every edge softened. Nearest keeps it crisp when enlarging. Shrinking is
+    // the opposite case: nearest drops pixel rows unevenly and reads as crunchy, so filter.
+    const enlarging = scale >= 1;
+    context.imageSmoothingEnabled = !enlarging;
+    if (!enlarging) context.imageSmoothingQuality = 'high';
     context.drawImage(
       composite,
       Math.round(feetX - CHARACTER_FRAME.feetX * scale),

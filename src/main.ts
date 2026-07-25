@@ -20,7 +20,7 @@ import { DEFAULT_APPEARANCE, SKIN_TONES, HAIR_COLOURS, HAIR_STYLE_LABELS, SHIRT_
 import { DEFAULT_APPEARANCE_V2, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS, OPTIONAL_CATEGORIES,
   applyPreset, randomAppearanceV2, resolveCompatibility, availableOptions, labelFor, colorHex,
   type CharacterAppearanceV2, type LayerCategory } from './player/characterCreator/characterPack.ts';
-import { LayeredCharacterRenderer } from './player/characterCreator/layeredRenderer.ts';
+import { LayeredCharacterRenderer, appearanceKey } from './player/characterCreator/layeredRenderer.ts';
 import { loadAppearance, migrateLegacyAppearance } from './player/characterCreator/migration.ts';
 import { VILLAGERS } from './data/villagers.ts';
 import { HOME_INTERIORS, DEFAULT_THEME, BED_CONFIG, buildLayout, homeCollisionRects } from './data/homeInteriors.ts';
@@ -11065,8 +11065,13 @@ function _ccRepaint(){
   const ready = CC_RENDERER.peek(appearance);
   if (ready){ _ccComposite = ready; _ccSetLoading(false); return; }
   if (!_ccComposite) _ccSetLoading(true);         // only show "loading" before the first paint
+  const requested = appearanceKey(appearance);
   CC_RENDERER.composite(appearance).then(result => {
-    if (result) _ccComposite = result;            // null = superseded by a newer selection
+    // Only paint if this is still what the player has selected. The renderer no longer
+    // discards superseded work (that cancelled option thumbnails too), so the check lives
+    // here, where "what is currently selected" is actually known.
+    const current = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : DEFAULT_APPEARANCE_V2;
+    if (result && appearanceKey(current) === requested) _ccComposite = result;
     // Clear the overlay as soon as there is ANYTHING to show. Returning early on a
     // superseded result would leave "Loading…" up permanently if the newest request had
     // already settled from cache.

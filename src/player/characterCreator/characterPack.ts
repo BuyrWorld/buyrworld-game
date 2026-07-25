@@ -40,6 +40,16 @@ export const HEAD_ANCHOR = {
   x: calibrationData.reference.headCx,
   y: calibrationData.reference.headTop,
 } as const;
+/**
+ * Beards, stubble and cheek marks pivot on the JAW, not the crown. Scaling them about the
+ * top of the head is what dragged every shrunk beard up over the eyes — an 0.8 scale moves
+ * a chin at y=150 to y=125, most of the way up the face. Anchoring at the chin keeps them
+ * where they were painted.
+ */
+export const FACE_ANCHOR = {
+  x: calibrationData.reference.headCx,
+  y: calibrationData.reference.chinY,
+} as const;
 const CALIBRATION = calibrationData.layers as Record<string, LayerAdjust>;
 const NO_ADJUST: LayerAdjust = { scale: 1, dx: 0, dy: 0 };
 
@@ -64,6 +74,25 @@ export const PACK_IDS: Record<LayerCategory, string[]> = {
   shoes: manifest.shoes, outerwear: manifest.outerwear, headwear: manifest.headwear,
   accessory: manifest.accessory, facial: manifest.facial,
 };
+
+/**
+ * Art the pack ships that the game deliberately does not offer.
+ *
+ * Kept as a filter rather than an edit to the manifest, because the manifest is a verbatim
+ * copy of the pack and tests assert its declared layer counts. Withheld IDs are also treated
+ * as invalid, so a save or preset that already names one migrates to the default instead of
+ * rendering something we have chosen not to ship.
+ */
+export const WITHHELD_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
+  top: ['top_crop_tee'],                                  // no crop tops in Featherstone
+};
+export function isWithheld(category: LayerCategory, id: string | null): boolean {
+  return id !== null && (WITHHELD_IDS[category]?.includes(id) ?? false);
+}
+/** The IDs a category actually offers the player: everything the pack ships, less withheld. */
+export function offeredIds(category: LayerCategory): string[] {
+  return PACK_IDS[category].filter(id => !isWithheld(category, id));
+}
 
 const PATHS = manifest.paths as Record<string, string>;
 const ASSET_BASE = '/assets/character-creator';
@@ -121,7 +150,7 @@ export const COLOR_FIELDS: { field: keyof CharacterAppearanceV2; kind: ColorKind
 
 export function isValidAsset(category: LayerCategory, id: string | null): boolean {
   if (id === null) return OPTIONAL_CATEGORIES.includes(category);
-  return PACK_IDS[category].includes(id);
+  return PACK_IDS[category].includes(id) && !isWithheld(category, id);
 }
 export function isValidColor(kind: ColorKind, id: string): boolean {
   return PALETTES[kind].some(c => c.id === id);
@@ -215,7 +244,7 @@ export function labelFor(id: string): string {
 
 /** Options a category can offer given the rest of the appearance (invalid ones excluded). */
 export function availableOptions(category: LayerCategory, appearance: CharacterAppearanceV2): (string | null)[] {
-  const ids: (string | null)[] = [...PACK_IDS[category]];
+  const ids: (string | null)[] = offeredIds(category);
   if (OPTIONAL_CATEGORIES.includes(category)) ids.unshift(null);
   if (category === 'headwear') return ids.filter(id => !headwearConflictsWithHair(id as string, appearance.hair));
   if (category === 'hair') return ids.filter(id => !headwearConflictsWithHair(appearance.headwear, id as string));
@@ -242,19 +271,21 @@ export function randomAppearanceV2(rand: () => number = Math.random): CharacterA
   const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)];
   const maybe = <T,>(list: T[], chance: number): T | null => (rand() < chance ? pick(list) : null);
 
-  const hair = pick(PACK_IDS.hair);
+  // Randomise only over what the creator actually offers, so Randomise can never hand the
+  // player something the picker itself withholds.
+  const hair = pick(offeredIds('hair'));
   const base: CharacterAppearanceV2 = {
     version: 2,
-    body: pick(PACK_IDS.body),
+    body: pick(offeredIds('body')),
     hair,
-    top: pick(PACK_IDS.top),
-    bottom: pick(PACK_IDS.bottom),
-    shoes: pick(PACK_IDS.shoes),
-    outerwear: maybe(PACK_IDS.outerwear, 0.45),
+    top: pick(offeredIds('top')),
+    bottom: pick(offeredIds('bottom')),
+    shoes: pick(offeredIds('shoes')),
+    outerwear: maybe(offeredIds('outerwear'), 0.45),
     // Only offer hats this hairstyle can actually wear — never generate a clash.
-    headwear: maybe(PACK_IDS.headwear.filter(h => !headwearConflictsWithHair(h, hair)), 0.4),
-    accessory: maybe(PACK_IDS.accessory, 0.5),
-    facial: maybe(PACK_IDS.facial, 0.45),
+    headwear: maybe(offeredIds('headwear').filter(h => !headwearConflictsWithHair(h, hair)), 0.4),
+    accessory: maybe(offeredIds('accessory'), 0.5),
+    facial: maybe(offeredIds('facial'), 0.45),
     skinColor: pick(PALETTES.skin).id,
     hairColor: pick(PALETTES.hair).id,
     topColor: pick(PALETTES.fabric).id,

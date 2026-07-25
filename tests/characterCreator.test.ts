@@ -8,6 +8,7 @@ import {
   assetPath, colorHex, isValidAsset, isValidColor, labelFor,
   hidesHair, headwearConflictsWithHair, resolveCompatibility, availableOptions,
   applyPreset, randomAppearanceV2, ANIMATION_V2_CONTRACT, layerAdjust, HEAD_CATEGORIES, HEAD_ANCHOR,
+  WITHHELD_IDS, isWithheld, offeredIds,
   type CharacterAppearanceV2, type LayerCategory,
 } from '../src/player/characterCreator/characterPack.ts';
 import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
@@ -420,5 +421,54 @@ describe('Character pack — Animation Pack v2 boundary', () => {
     const keys = Object.keys(DEFAULT_APPEARANCE_V2);
     for (const animationKey of ['state', 'frame', 'direction', 'animation'])
       expect(keys, `appearance must not carry "${animationKey}"`).not.toContain(animationKey);
+  });
+});
+
+describe('Character pack — withheld options', () => {
+  it('does not offer crop tops anywhere the player could reach one', () => {
+    expect(WITHHELD_IDS.top).toContain('top_crop_tee');
+    expect(isWithheld('top', 'top_crop_tee')).toBe(true);
+    // The picker must not list it…
+    expect(availableOptions('top', DEFAULT_APPEARANCE_V2)).not.toContain('top_crop_tee');
+    expect(offeredIds('top')).not.toContain('top_crop_tee');
+    // …and it must not be selectable by any other route.
+    expect(isValidAsset('top', 'top_crop_tee')).toBe(false);
+    for (const preset of PRESETS)
+      expect(preset.top, `preset "${preset.id}" must not wear a withheld top`).not.toBe('top_crop_tee');
+  });
+
+  it('never randomises a withheld option, over many rolls', () => {
+    let seed = 12345;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    for (let i = 0; i < 400; i++) expect(randomAppearanceV2(rand).top).not.toBe('top_crop_tee');
+  });
+
+  it('migrates a save that already wears a withheld top', () => {
+    const { appearance, notes } = resolveCompatibility({
+      ...DEFAULT_APPEARANCE_V2, top: 'top_crop_tee',
+    } as CharacterAppearanceV2);
+    expect(appearance.top).toBe(DEFAULT_APPEARANCE_V2.top);
+    expect(notes.some(n => n.field === 'top')).toBe(true);
+  });
+
+  it('withholding is a filter, not an edit to the pack inventory', () => {
+    // The manifest stays a verbatim copy — the art is still installed and counted.
+    expect(PACK_IDS.top).toContain('top_crop_tee');
+  });
+});
+
+describe('Character pack — composite cache key', () => {
+  it('separates appearances that differ only by headwear or shoe colour', () => {
+    const base = { ...DEFAULT_APPEARANCE_V2, headwear: 'hat_beanie' } as CharacterAppearanceV2;
+    // These were absent from the key, so recolouring a hat or shoes returned the previous
+    // composite and the change silently did nothing.
+    expect(appearanceKey({ ...base, headwearColor: 'navy' }))
+      .not.toBe(appearanceKey({ ...base, headwearColor: 'amber' }));
+    expect(appearanceKey({ ...base, shoesColor: 'black' }))
+      .not.toBe(appearanceKey({ ...base, shoesColor: 'white' }));
+  });
+
+  it('still collapses two identical appearances onto one entry', () => {
+    expect(appearanceKey({ ...DEFAULT_APPEARANCE_V2 })).toBe(appearanceKey({ ...DEFAULT_APPEARANCE_V2 }));
   });
 });
