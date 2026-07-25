@@ -19,6 +19,20 @@ const BODY_WIDTH: Record<string, number> = {
   body_slim_b: 145, body_broad_a: 188, body_broad_b: 190, body_broad_deep_a: 201,
 };
 const REFERENCE_WIDTH = 158;
+/**
+ * Lowest waistband the trunk will reach to. Bottoms start painting in earnest between rows
+ * 246 and 270; the legs do not separate until past 320, so this leaves clearance while still
+ * refusing to span a row where there are two legs rather than a trunk.
+ */
+const TRUNK_BOTTOM = 300;
+/** Lightness the reconstructed trunk eases between, matching the bodies' torso shading. */
+const TRUNK_LIGHT_TOP = 0.66, TRUNK_LIGHT_BOTTOM = 0.58;
+/**
+ * Widest row the trunk reconstruction will accept. The torso contour breaks in places; when
+ * it does, the outward scan runs on and finds an arm, and filling that span welds the arms
+ * to the body. No authored torso is this wide, so an over-wide span means the scan escaped.
+ */
+const MAX_TRUNK_SPAN = 150;
 /** Garment categories that follow shoulder width (manifest `fit.scaleCategories`). */
 const SCALED: LayerCategory[] = ['bottom', 'shoes', 'top', 'outerwear'];
 /** Only these accessories track body width (manifest `fit.conditionalScaleCategories`). */
@@ -178,6 +192,72 @@ export class LayeredCharacterRenderer {
     return canvas;
   }
 
+  /**
+   * Rebuild the trunk the pack's bodies do not have.
+   *
+   * At the waist a pack body is two arms and nothing between them — 34 opaque pixels in a
+   * 384-wide row, with the centre fully transparent — because clothing is expected to supply
+   * the whole trunk. Any top and bottom that do not overlap therefore leave the character
+   * see-through: a crew tee (hem 252) over straight jeans (waist 259) opens a 6px window on
+   * every body, and a crop tee (227) over cargo trousers (259) opens 31px. The pack's own
+   * preset renders have the identical hole, so there is nothing faithful to composite here.
+   *
+   * The bodies do still carry the torso's OUTLINE — a thin contour running from each armpit
+   * down to the waist — with nothing inside it. That contour is the authored silhouette, so
+   * it, not the clothing, is what the fill should follow: shaping the fill from garment edges
+   * instead left transparent slivers between the fill and the body's own outline.
+   *
+   * Each row is therefore filled by scanning outward from the centre until the contour is
+   * hit. Rows where the body is already solid are skipped, and a row whose span exceeds
+   * MAX_TRUNK_SPAN is skipped too — that means the scan escaped through a break in the
+   * contour and found the arms, and filling arm-to-arm produces a boxy slab.
+   */
+  private trunkFill(body: string, hex: string, recolored: HTMLCanvasElement): HTMLCanvasElement {
+    const key = `trunk:${body}:${hex}`;
+    const cached = this.tintCache.get(key);
+    if (cached) return cached;
+
+    const w = CHARACTER_FRAME.width, h = CHARACTER_FRAME.height;
+    const src = recolored.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
+    const opaque = (x: number, y: number) => src[(y * w + x) * 4 + 3] > 128;
+
+    // Colour comes from the palette through recolorBody's own formula rather than from
+    // sampling the art, which picks up outlines and garment pixels. Lightness eases from
+    // TRUNK_LIGHT_TOP to TRUNK_LIGHT_BOTTOM so the trunk shades down instead of reading flat.
+    const target = rgbToHsl(...hexToRgb(hex));
+    const canvas = makeCanvas();
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    const out = context.createImageData(w, h);
+    const centre = Math.floor(w / 2);
+
+    let firstY = -1, lastY = -1;
+    const spans: [number, number, number][] = [];
+    for (let y = 0; y < TRUNK_BOTTOM; y++) {
+      if (opaque(centre, y)) continue;                       // solid body here — nothing to fill
+      let left = centre; while (left >= 0 && !opaque(left, y)) left--;
+      let right = centre; while (right < w && !opaque(right, y)) right++;
+      if (left < 0 || right >= w) continue;                  // no contour on this row
+      if (right - left > MAX_TRUNK_SPAN) continue;           // escaped to the arms, not the trunk
+      spans.push([y, left + 1, right - 1]);
+      if (firstY < 0) firstY = y;
+      lastY = y;
+    }
+    for (const [y, left, right] of spans) {
+      const t = lastY === firstY ? 0 : (y - firstY) / (lastY - firstY);
+      const [r, g, b] = hslToRgb(
+        target[0], Math.max(0.18, target[1] * 0.82),
+        TRUNK_LIGHT_TOP + (TRUNK_LIGHT_BOTTOM - TRUNK_LIGHT_TOP) * t,
+      );
+      for (let x = left; x <= right; x++) {
+        const i = (y * w + x) * 4;
+        out.data[i] = r; out.data[i + 1] = g; out.data[i + 2] = b; out.data[i + 3] = 255;
+      }
+    }
+    context.putImageData(out, 0, 0);
+    this.tintCache.set(key, canvas);
+    return canvas;
+  }
+
   /** Body-fit draw: horizontal-only stretch about the frame centre (manifest `fit`). */
   private draw(context: CanvasRenderingContext2D, source: CanvasImageSource, scaleX = 1): void {
     const width = CHARACTER_FRAME.width * scaleX;
@@ -200,9 +280,18 @@ export class LayeredCharacterRenderer {
     context.drawImage(source, x, y, w, h);
   }
 
-  /** Horizontal garment fit for non-reference silhouettes (manifest `fit`). */
+  /**
+   * Horizontal garment fit for non-reference silhouettes (manifest `fit`).
+   *
+   * Never below 1. The bodies leave a transparent cut-out where clothing belongs, so a
+   * garment narrower than the one it was authored against stops covering that cut-out and
+   * the character reads as see-through at the midriff, with bare skin down the outside of
+   * each trouser leg. That is what the three sub-1 bodies (slim_b .918, average_b .930,
+   * athletic_b .962) were doing. Clothing that is a touch loose is invisible; clothing that
+   * exposes the body is not.
+   */
   private fitFor(body: string): number {
-    return Math.max(0.86, Math.min(1.30, (BODY_WIDTH[body] || REFERENCE_WIDTH) / REFERENCE_WIDTH));
+    return Math.max(1, Math.min(1.30, (BODY_WIDTH[body] || REFERENCE_WIDTH) / REFERENCE_WIDTH));
   }
 
   /** The tint colour a category takes, or undefined for categories that keep their art colours. */
@@ -244,7 +333,11 @@ export class LayeredCharacterRenderer {
     try {
       for (const category of RENDER_ORDER) {
         if (category === 'body') {
-          this.draw(context, await this.recolorBody(appearance.body, colorHex('skin', appearance.skinColor)));
+          const skin = colorHex('skin', appearance.skinColor);
+          const recolored = await this.recolorBody(appearance.body, skin);
+          // Trunk first, then the body over it, so the contour stays crisp on top of the fill.
+          this.draw(context, this.trunkFill(appearance.body, skin, recolored));
+          this.draw(context, recolored);
           continue;
         }
         const id = appearance[category as keyof CharacterAppearanceV2] as string | null;
@@ -263,6 +356,9 @@ export class LayeredCharacterRenderer {
         this.draw(context, layer, scaleX);
       }
     } catch (error) {
+      // A silent failure here reads as "the character never composited", which is very hard
+      // to trace back to the layer that actually threw. Surface it in dev.
+      if ((import.meta as any).env?.DEV) console.error('[characterCreator] composite failed:', error);
       this.failed = true;
       return null;
     }
