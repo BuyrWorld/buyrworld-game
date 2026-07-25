@@ -10966,9 +10966,27 @@ function setupInterior(){
 let _titlePreviewRaf = 0;
 let _charPreviewRaf  = 0;
 let _wizFocus: 'face'|'body' = 'body';
+/**
+ * Size the preview canvas's BACKING STORE to its CSS box × devicePixelRatio.
+ *
+ * It was previously fixed at 288×384 while CSS displayed it at 344×458, so the 384×512
+ * source was resampled twice — down to 288, then up 1.194× by the browser — at
+ * non-integer ratios, which is what made the preview look fuzzy. Matching the backing
+ * store to the real device pixels means exactly one resample, and on a HiDPI screen the
+ * art is drawn at full resolution instead of being upscaled.
+ */
+function _ccSizePreviewCanvas(cv: HTMLCanvasElement): boolean {
+  const rect = cv.getBoundingClientRect();
+  if (!rect.width || !rect.height) return false;
+  const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+  const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+  if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }
+  return true;
+}
 function _drawTitlePreview(){
   const cv = document.getElementById("title-preview") as HTMLCanvasElement;
   if (!cv || document.getElementById("title")?.style.display === "none") return;
+  _ccSizePreviewCanvas(cv);
   const ctx2 = cv.getContext("2d");
   const _rmPrev = (typeof _reducedMotion==='function') ? _reducedMotion() : false;   // M4: respect reduced-motion
   const W2 = cv.width, H2 = cv.height, t2 = _rmPrev ? 0 : performance.now()/1000;
@@ -11054,6 +11072,50 @@ function _ccRepaint(){
     // already settled from cache.
     if (_ccComposite) _ccSetLoading(false);
   }).catch(()=>{ _ccSetLoading(false); });
+}
+/**
+ * Fill an option grid's cells with live composites of each choice.
+ *
+ * Async and generation-guarded: paging or switching category before the thumbnails finish
+ * must not drop stale images into the new grid, so each run tags the cells it owns.
+ */
+let _ccThumbRun = 0;
+async function _ccFillThumbs(category: LayerCategory, ids: (string|null)[], base: CharacterAppearanceV2){
+  const run = ++_ccThumbRun;
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  for (const id of ids){
+    if (run !== _ccThumbRun) return;                       // superseded — stop work
+    const host = document.querySelector(`[data-cc-thumb="${id === null ? '' : id}"]`) as HTMLElement;
+    if (!host) continue;
+    const box = host.getBoundingClientRect();
+    const w = (box.width || 56) * dpr, h = (box.height || 56) * dpr;
+    let canvas: HTMLCanvasElement | null = null;
+    try { canvas = await CC_RENDERER.thumbnail(base, category, id, w, h); } catch (e) { canvas = null; }
+    if (run !== _ccThumbRun || !canvas) continue;
+    if (!host.isConnected) continue;                       // grid was re-rendered underneath us
+    canvas.style.width = '100%'; canvas.style.height = '100%';
+    host.textContent = ''; host.appendChild(canvas);
+  }
+}
+/** The same treatment for presets: show the assembled character, not just its name. */
+async function _ccFillPresetThumbs(presets: any[]){
+  const run = ++_ccThumbRun;
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  for (const preset of presets){
+    if (run !== _ccThumbRun) return;
+    const host = document.querySelector(`[data-cc-pthumb="${preset.id}"]`) as HTMLElement;
+    if (!host) continue;
+    const box = host.getBoundingClientRect();
+    const appearance = applyPreset(preset.id);
+    let canvas: HTMLCanvasElement | null = null;
+    try {
+      canvas = await CC_RENDERER.thumbnail(appearance, 'body', appearance.body,
+        (box.width || 56) * dpr, (box.height || 74) * dpr);
+    } catch (e) { canvas = null; }
+    if (run !== _ccThumbRun || !canvas || !host.isConnected) continue;
+    canvas.style.width = '100%'; canvas.style.height = '100%';
+    host.textContent = ''; host.appendChild(canvas);
+  }
 }
 function _ccSetLoading(on: boolean){
   const el = document.getElementById('cc-loading');
@@ -11221,11 +11283,16 @@ function showTitle(){
       _ccPage[tab.id] = page;
       const slice = options.slice(page*CC_PER_PAGE, page*CC_PER_PAGE + CC_PER_PAGE);
 
+      // Each cell shows the option ON the player's current character, with the name as a
+      // caption — a picture of the hairstyle, not the words "Textured Quiff".
       _optsEl.innerHTML = `<div class="cc-grid">${slice.map(id=>{
         const sel = id === current;
         const label = id === null ? 'None' : esc(labelFor(id));
-        return `<button class="cc-opt${sel?' sel':''}${id===null?' none':''}" data-cc-opt="${id===null?'':id}" data-cc-null="${id===null?1:0}" aria-pressed="${sel}">${label}</button>`;
+        return `<button class="cc-opt${sel?' sel':''}${id===null?' none':''}" data-cc-opt="${id===null?'':id}" data-cc-null="${id===null?1:0}" aria-pressed="${sel}" aria-label="${label}">`
+          + `<span class="cc-thumb" data-cc-thumb="${id===null?'':id}"></span>`
+          + `<span class="cc-opt-label">${label}</span></button>`;
       }).join('')}</div>`;
+      _ccFillThumbs(category, slice, ap);
       _stepCnt.textContent = `${currentIndex+1} / ${options.length}`;
       _optsEl.querySelectorAll('[data-cc-opt]').forEach(b=>(b as HTMLElement).onclick=()=>{
         const el = b as HTMLElement;
@@ -11267,7 +11334,10 @@ function showTitle(){
       _ccPage.presets = page;
       const slice = PRESETS.slice(page*CC_PER_PAGE, page*CC_PER_PAGE + CC_PER_PAGE);
       _optsEl.innerHTML = `<div class="cc-grid">${slice.map(p=>
-        `<button class="cc-opt" data-cc-preset="${p.id}">${esc(p.label)}</button>`).join('')}</div>`;
+        `<button class="cc-opt" data-cc-preset="${p.id}" aria-label="${esc(p.label)}">`
+        + `<span class="cc-thumb" data-cc-pthumb="${p.id}"></span>`
+        + `<span class="cc-opt-label">${esc(p.label)}</span></button>`).join('')}</div>`;
+      _ccFillPresetThumbs(slice);
       _stepCnt.textContent = `${PRESETS.length} presets`;
       _optsEl.querySelectorAll('[data-cc-preset]').forEach(b=>(b as HTMLElement).onclick=()=>{
         S.appearanceV2 = applyPreset((b as HTMLElement).dataset.ccPreset!);
@@ -19801,6 +19871,13 @@ if (import.meta.env.DEV) {
       return { valid: problems.length === 0, problems, appearance: a };
     },
     ccSave(){ save(); return { saved:true }; },
+    // The composite at native 384×512, for alignment/QA inspection free of preview scaling.
+    async ccCompositePng(appearance?: any){
+      const a = appearance ? resolveCompatibility({ ...DEFAULT_APPEARANCE_V2, ...appearance, version:2 }).appearance
+                           : S.appearanceV2;
+      const canvas = await CC_RENDERER.composite(a);
+      return canvas ? canvas.toDataURL('image/png') : null;
+    },
     // Compositor health: has a composite landed, and did any layer fail to load?
     ccRenderState(){ return {
       hasComposite: !!_ccComposite,

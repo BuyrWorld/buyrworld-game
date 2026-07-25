@@ -115,7 +115,7 @@ test.describe('character creator', () => {
     await openCreator(page);
     // Put on a close-fitting hat first.
     await page.locator('#cc-tabs .cc-tab:text-is("Headwear")').click();
-    await page.locator('.cc-opt:text-is("Beanie")').click();
+    await page.locator('.cc-opt[aria-label="Beanie"]').click();
     expect((await appearance(page)).headwear).toBe('hat_beanie');
 
     // Voluminous hairstyles must not be offered while it is on.
@@ -125,10 +125,10 @@ test.describe('character creator', () => {
 
     // Take the hat off; the Afro becomes available and can be selected.
     await page.locator('#cc-tabs .cc-tab:text-is("Headwear")').click();
-    await page.locator('.cc-opt:text-is("None")').click();
+    await page.locator('.cc-opt[aria-label="None"]').click();
     await page.locator('#cc-tabs .cc-tab:text-is("Hair")').click();
     await page.locator('#wiz-dots [data-cc-page="1"]').click();
-    await page.locator('.cc-opt:text-is("Afro")').click();
+    await page.locator('.cc-opt[aria-label="Afro"]').click();
     expect((await appearance(page)).hair).toBe('hair_afro');
 
     // Now the hat list is restricted, and nothing invalid can be committed.
@@ -137,7 +137,7 @@ test.describe('character creator', () => {
     expect(hats).not.toContain('Beanie');
     expect(hats).toContain('Hood Up');
     // Hood up suppresses hair, and says so rather than silently dropping it.
-    await page.locator('.cc-opt:text-is("Hood Up")').click();
+    await page.locator('.cc-opt[aria-label="Hood Up"]').click();
     await expect(page.locator('#cc-note')).toContainText(/hood/i);
   });
 

@@ -558,7 +558,10 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 .cc-stage{ flex:0 0 302px; display:flex; flex-direction:column; align-items:center; gap:8px; }
 .cc-pedestal{ position:relative; border-radius:14px; padding:8px; background:radial-gradient(80% 70% at 50% 30%, rgba(53,214,193,.10), rgba(0,0,0,0) 70%);
   border:1px solid var(--edge); box-shadow:inset 0 0 40px rgba(0,0,0,.35); }
-#title-preview{ image-rendering:pixelated; display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:344px; height:458px; }
+/* No image-rendering:pixelated here — the composite is drawn at a fractional scale, where
+   nearest-neighbour reads as crunchy. The canvas backing store is sized to CSS x DPR in
+   _ccSizePreviewCanvas, so there is exactly one resample and it is a good one. */
+#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:344px; height:458px; }
 .cc-pv-name{ font-family:'Press Start 2P',monospace; font-size:14px; color:var(--text); letter-spacing:1px; text-align:center; word-break:break-word; max-width:230px; }
 .cc-tools{ display:flex; gap:8px; }
 .cc-tool{ background:var(--panel2); border:1px solid var(--edge); color:var(--dim); font-family:'IBM Plex Mono',monospace; font-size:11px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:all .12s; }
@@ -575,11 +578,16 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
   white-space:nowrap; transition:all .12s; }
 .cc-tab:hover{ border-color:var(--amber); color:var(--amber); }
 .cc-tab[aria-selected="true"]{ border-color:var(--cyan); color:#eaf8ff; background:rgba(55,200,255,.14); }
-/* option carousel — a fixed grid page, never a scrolling wall */
+/* option carousel — a fixed grid page of PICTURES, never a scrolling wall of names */
 .cc-grid{ display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
+.cc-thumb{ display:block; width:100%; aspect-ratio:3/4; border-radius:7px; overflow:hidden;
+  background:linear-gradient(180deg,#1b1730,#12101d); }
+.cc-thumb canvas{ display:block; }
+.cc-opt-label{ display:block; margin-top:4px; font-size:10px; line-height:1.2; opacity:.85;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
 .cc-opt{ position:relative; background:var(--panel2); border:1px solid var(--edge); border-radius:10px;
-  padding:9px 7px; cursor:pointer; color:var(--text); font-family:'IBM Plex Mono',monospace; font-size:11px;
-  text-align:center; min-height:54px; display:flex; align-items:center; justify-content:center; transition:all .12s; }
+  padding:6px 6px 5px; cursor:pointer; color:var(--text); font-family:'IBM Plex Mono',monospace; font-size:11px;
+  text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; transition:all .12s; }
 .cc-opt:hover{ border-color:var(--amber); color:var(--amber); }
 .cc-opt.sel{ border-color:var(--cyan); background:rgba(55,200,255,.14); color:#eaf8ff; }
 .cc-opt.none{ font-style:italic; color:var(--dim); }

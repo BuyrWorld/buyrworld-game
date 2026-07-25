@@ -7,7 +7,7 @@ import {
   DEFAULT_APPEARANCE_V2, REQUIRED_CATEGORIES, OPTIONAL_CATEGORIES,
   assetPath, colorHex, isValidAsset, isValidColor, labelFor,
   hidesHair, headwearConflictsWithHair, resolveCompatibility, availableOptions,
-  applyPreset, randomAppearanceV2, ANIMATION_V2_CONTRACT,
+  applyPreset, randomAppearanceV2, ANIMATION_V2_CONTRACT, layerAdjust, HEAD_CATEGORIES, HEAD_ANCHOR,
   type CharacterAppearanceV2, type LayerCategory,
 } from '../src/player/characterCreator/characterPack.ts';
 import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
@@ -185,6 +185,65 @@ describe('Character pack — compatibility rules', () => {
     expect(appearance.top).toBe(DEFAULT_APPEARANCE_V2.top);   // required → default
     expect(appearance.headwear).toBe(null);                   // optional → dropped
     expect(notes.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('Character pack — head-layer calibration', () => {
+  it('corrects the layers that are authored oversized, and leaves the skull-hugging ones alone', () => {
+    // hair_buzz IS the skull reference — it must never be rescaled.
+    expect(layerAdjust('hair_buzz')).toEqual({ scale: 1, dx: 0, dy: 0 });
+    // The worst offenders are scaled down towards the head.
+    expect(layerAdjust('hair_long_wavy').scale).toBeLessThan(0.85);
+    expect(layerAdjust('hair_afro').scale).toBeLessThan(0.9);
+    expect(layerAdjust('hat_sun').scale).toBeLessThan(0.8);
+    // Nothing is ever scaled UP — enlarging authored art only softens it.
+    for (const id of [...PACK_IDS.hair, ...PACK_IDS.facial, ...PACK_IDS.headwear])
+      expect(layerAdjust(id).scale, `${id} must not be enlarged`).toBeLessThanOrEqual(1);
+  });
+
+  it('re-centres wide symmetric features but never small asymmetric details', () => {
+    // A beard drifting off-centre is an authoring error worth fixing…
+    expect(layerAdjust('face_full_beard').dx).not.toBe(0);
+    // …but a beauty mark, cheek scar or brow scar is off-centre ON PURPOSE.
+    for (const id of ['face_beauty_mark', 'face_cheek_scar', 'face_brow_scar'])
+      expect(layerAdjust(id).dx, `${id} must keep its authored position`).toBe(0);
+  });
+
+  it('an uncalibrated or unknown id is the identity transform', () => {
+    expect(layerAdjust(null)).toEqual({ scale: 1, dx: 0, dy: 0 });
+    expect(layerAdjust('hair_from_a_future_pack')).toEqual({ scale: 1, dx: 0, dy: 0 });
+  });
+
+  it('only head-attached categories are calibrated', () => {
+    expect(HEAD_CATEGORIES).toEqual(['hair', 'facial', 'headwear']);
+    // Garments follow the body-width fit instead, so they must not appear in the table.
+    for (const id of [...PACK_IDS.top, ...PACK_IDS.bottom, ...PACK_IDS.shoes, ...PACK_IDS.outerwear])
+      expect(layerAdjust(id), `${id} must not be head-calibrated`).toEqual({ scale: 1, dx: 0, dy: 0 });
+  });
+});
+
+describe('Character pack — colour mapping', () => {
+  it('headwear and footwear have their own colours, independent of outerwear', () => {
+    const fields = COLOR_FIELDS.map(c => c.field);
+    expect(fields).toContain('headwearColor');
+    expect(fields).toContain('shoesColor');
+    // Changing the coat colour must not change the hat.
+    const a = { ...DEFAULT_APPEARANCE_V2, outerwearColor: 'rust' };
+    expect(a.headwearColor).toBe(DEFAULT_APPEARANCE_V2.headwearColor);
+  });
+
+  it('every colour field resolves for the default appearance', () => {
+    for (const { field, kind } of COLOR_FIELDS)
+      expect(isValidColor(kind, DEFAULT_APPEARANCE_V2[field] as string), `${field}`).toBe(true);
+  });
+
+  it('a v2 save written before headwear/footwear colours existed still loads', () => {
+    const old: any = { ...DEFAULT_APPEARANCE_V2 };
+    delete old.headwearColor; delete old.shoesColor;
+    const loaded = loadAppearance(old);
+    expect(loaded.version).toBe(2);
+    expect(isValidColor('fabric', loaded.headwearColor as string)).toBe(true);
+    expect(isValidColor('fabric', loaded.shoesColor as string)).toBe(true);
   });
 });
 

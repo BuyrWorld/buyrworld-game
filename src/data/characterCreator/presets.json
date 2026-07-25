@@ -15,7 +15,9 @@
     "topColor": "coral",
     "bottomColor": "denim",
     "outerwearColor": "charcoal",
-    "skinColor": "porcelain"
+    "skinColor": "porcelain",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   },
   {
     "id": "smart_office",
@@ -33,7 +35,9 @@
     "topColor": "white",
     "bottomColor": "charcoal",
     "outerwearColor": "navy",
-    "skinColor": "warm"
+    "skinColor": "warm",
+    "headwearColor": "navy",
+    "shoesColor": "black"
   },
   {
     "id": "freight_shift",
@@ -51,7 +55,9 @@
     "topColor": "steel",
     "bottomColor": "charcoal",
     "outerwearColor": "amber",
-    "skinColor": "brown"
+    "skinColor": "brown",
+    "headwearColor": "amber",
+    "shoesColor": "black"
   },
   {
     "id": "frosty_friday",
@@ -69,7 +75,9 @@
     "topColor": "violet",
     "bottomColor": "black",
     "outerwearColor": "plum",
-    "skinColor": "ebony"
+    "skinColor": "ebony",
+    "headwearColor": "plum",
+    "shoesColor": "black"
   },
   {
     "id": "cozy_weekend",
@@ -87,7 +95,9 @@
     "topColor": "cyan",
     "bottomColor": "navy",
     "outerwearColor": "charcoal",
-    "skinColor": "light"
+    "skinColor": "light",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   },
   {
     "id": "street_operator",
@@ -105,7 +115,9 @@
     "topColor": "olive",
     "bottomColor": "forest",
     "outerwearColor": "black",
-    "skinColor": "olive"
+    "skinColor": "olive",
+    "headwearColor": "black",
+    "shoesColor": "black"
   },
   {
     "id": "night_manager",
@@ -123,7 +135,9 @@
     "topColor": "black",
     "bottomColor": "charcoal",
     "outerwearColor": "burgundy",
-    "skinColor": "dark"
+    "skinColor": "dark",
+    "headwearColor": "burgundy",
+    "shoesColor": "black"
   },
   {
     "id": "quality_lab",
@@ -141,7 +155,9 @@
     "topColor": "cyan",
     "bottomColor": "charcoal",
     "outerwearColor": "white",
-    "skinColor": "fair"
+    "skinColor": "fair",
+    "headwearColor": "white",
+    "shoesColor": "black"
   },
   {
     "id": "vip_host",
@@ -159,7 +175,9 @@
     "topColor": "plum",
     "bottomColor": "black",
     "outerwearColor": "navy",
-    "skinColor": "tan"
+    "skinColor": "tan",
+    "headwearColor": "navy",
+    "shoesColor": "black"
   },
   {
     "id": "warehouse_pro",
@@ -177,7 +195,9 @@
     "topColor": "steel",
     "bottomColor": "olive",
     "outerwearColor": "charcoal",
-    "skinColor": "deep"
+    "skinColor": "deep",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   },
   {
     "id": "summer_trader",
@@ -195,7 +215,9 @@
     "topColor": "coral",
     "bottomColor": "denim",
     "outerwearColor": "charcoal",
-    "skinColor": "porcelain"
+    "skinColor": "porcelain",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   },
   {
     "id": "founder_formal",
@@ -213,7 +235,9 @@
     "topColor": "steel",
     "bottomColor": "charcoal",
     "outerwearColor": "navy",
-    "skinColor": "warm"
+    "skinColor": "warm",
+    "headwearColor": "navy",
+    "shoesColor": "black"
   },
   {
     "id": "chiptune_throwback",
@@ -231,7 +255,9 @@
     "topColor": "violet",
     "bottomColor": "denim",
     "outerwearColor": "charcoal",
-    "skinColor": "brown"
+    "skinColor": "brown",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   },
   {
     "id": "field_buyer",
@@ -249,7 +275,9 @@
     "topColor": "rust",
     "bottomColor": "olive",
     "outerwearColor": "denim",
-    "skinColor": "ebony"
+    "skinColor": "ebony",
+    "headwearColor": "denim",
+    "shoesColor": "black"
   },
   {
     "id": "evening_social",
@@ -267,7 +295,9 @@
     "topColor": "plum",
     "bottomColor": "charcoal",
     "outerwearColor": "charcoal",
-    "skinColor": "light"
+    "skinColor": "light",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   },
   {
     "id": "rebel_route",
@@ -285,6 +315,8 @@
     "topColor": "charcoal",
     "bottomColor": "charcoal",
     "outerwearColor": "charcoal",
-    "skinColor": "olive"
+    "skinColor": "olive",
+    "headwearColor": "charcoal",
+    "shoesColor": "black"
   }
 ]

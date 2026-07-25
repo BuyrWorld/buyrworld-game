@@ -98,11 +98,11 @@ try {
   // the Headwear tab has filtered out every hat that cannot sit on it.
   // Clear any randomised hat first: with a close-fitting hat on, the tall hairstyles are
   // (correctly) not offered at all — that is the compatibility rule doing its job.
-  await tab(page, 'Headwear'); await page.locator('.cc-opt:text-is("None")').click();
+  await tab(page, 'Headwear'); await page.locator('.cc-opt[aria-label="None"]').click();
   await tab(page, 'Hair');
   await page.locator('#wiz-dots [data-cc-page="1"]').click();
   await page.waitForTimeout(200);
-  await page.locator('.cc-opt:text-is("Afro")').click();
+  await page.locator('.cc-opt[aria-label="Afro"]').click();
   await page.waitForTimeout(250);
   await shoot(page, '09a-tall-hair');
   await tab(page, 'Headwear');   await shoot(page, '09-compat-filtered');

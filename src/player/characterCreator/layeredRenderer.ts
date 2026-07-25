@@ -9,8 +9,9 @@
 //  - Adds a synchronous `peek` path so the game loop can draw the last good composite
 //    every frame without awaiting anything.
 import {
-  CHARACTER_FRAME, RENDER_ORDER, PACK_IDS, TINTING, assetPath, colorHex, hidesHair,
-  type CharacterAppearanceV2, type LayerCategory,
+  CHARACTER_FRAME, RENDER_ORDER, PACK_IDS, TINTING, HEAD_ANCHOR, HEAD_CATEGORIES,
+  assetPath, colorHex, hidesHair, layerAdjust,
+  type CharacterAppearanceV2, type LayerCategory, type LayerAdjust,
 } from './characterPack.ts';
 
 const BODY_WIDTH: Record<string, number> = {
@@ -163,7 +164,11 @@ export class LayeredCharacterRenderer {
     const target = rgbToHsl(...hexToRgb(hex));
 
     for (let i = 0; i < data.length; i += 4) {
-      if (!data[i + 3] || !maskData[i + 3]) continue;      // outside the skin mask → untouched
+      // The pack's skin masks are LUMINANCE masks: fully opaque everywhere, with skin
+      // painted white and everything else black. Testing mask alpha (as the pack's own
+      // reference renderer does) is therefore always true, which tints the whole body —
+      // eyes, brows and lips included. Test the mask's brightness instead.
+      if (!data[i + 3] || maskData[i] < 128) continue;     // outside the skin mask → untouched
       const [, , lightness] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
       const [r, g, b] = hslToRgb(target[0], Math.max(0.18, target[1] * 0.82), lightness);
       data[i] = r; data[i + 1] = g; data[i + 2] = b;
@@ -173,9 +178,26 @@ export class LayeredCharacterRenderer {
     return canvas;
   }
 
+  /** Body-fit draw: horizontal-only stretch about the frame centre (manifest `fit`). */
   private draw(context: CanvasRenderingContext2D, source: CanvasImageSource, scaleX = 1): void {
     const width = CHARACTER_FRAME.width * scaleX;
     context.drawImage(source, (CHARACTER_FRAME.width - width) / 2, 0, width, CHARACTER_FRAME.height);
+  }
+
+  /**
+   * Head-attached draw: uniform scale about the HEAD anchor, plus a positional nudge.
+   * `dy` is what lifts the beards — the pack paints them well below the jawline.
+   * Scaling about the head (rather than the frame) is what keeps a shrunk beard on the jaw
+   * and a shrunk hairstyle on the skull instead of drifting toward the frame centre.
+   */
+  private drawHead(context: CanvasRenderingContext2D, source: CanvasImageSource, adjust: LayerAdjust): void {
+    const { scale, dx, dy = 0 } = adjust;
+    if (scale === 1 && !dx && !dy) { context.drawImage(source, 0, 0); return; }
+    const w = CHARACTER_FRAME.width * scale, h = CHARACTER_FRAME.height * scale;
+    // Keep the anchor fixed: anchor = anchor*scale + offset  ⇒  offset = anchor*(1 - scale)
+    const x = HEAD_ANCHOR.x * (1 - scale) + dx;
+    const y = HEAD_ANCHOR.y * (1 - scale) + dy;
+    context.drawImage(source, x, y, w, h);
   }
 
   /** Horizontal garment fit for non-reference silhouettes (manifest `fit`). */
@@ -188,9 +210,12 @@ export class LayeredCharacterRenderer {
     if (category === 'top') return colorHex('fabric', appearance.topColor);
     if (category === 'bottom') return colorHex('fabric', appearance.bottomColor);
     if (category === 'outerwear') return colorHex('fabric', appearance.outerwearColor);
-    if (category === 'headwear') return colorHex('fabric', appearance.outerwearColor);
+    // Headwear used to borrow outerwearColor, so changing your coat changed your hat.
+    // It has its own colour now; fall back for v2 saves written before that field existed.
+    if (category === 'headwear') return colorHex('fabric', appearance.headwearColor || appearance.outerwearColor);
+    if (category === 'shoes') return colorHex('fabric', appearance.shoesColor || 'black');
     if (category === 'hair' || category === 'facial') return colorHex('hair', appearance.hairColor);
-    return undefined;                                     // shoes + accessories keep their art
+    return undefined;                                     // accessories keep their art colours
   }
 
   /** Already-composed bitmap for this appearance, or null. Synchronous — safe per frame. */
@@ -227,11 +252,15 @@ export class LayeredCharacterRenderer {
         // Manifest rule `hoodUpHidesHair`: the hair layer is skipped entirely.
         if (category === 'hair' && hidesHair(appearance.headwear)) continue;
 
+        const layer = await this.tintNeutral(category, id, this.tintFor(category, appearance));
+        // Head-attached layers use the calibration table and the head anchor; everything
+        // else uses the manifest's body-width fit about the frame centre.
+        if (HEAD_CATEGORIES.includes(category)) { this.drawHead(context, layer, layerAdjust(id)); continue; }
+
         let scaleX = 1;
         if (SCALED.includes(category)) scaleX = fit;
         else if (category === 'accessory' && SCALED_ACCESSORIES.includes(id)) scaleX = fit;
-
-        this.draw(context, await this.tintNeutral(category, id, this.tintFor(category, appearance)), scaleX);
+        this.draw(context, layer, scaleX);
       }
     } catch (error) {
       this.failed = true;
@@ -260,7 +289,12 @@ export class LayeredCharacterRenderer {
   ): boolean {
     const scale = renderedHeight / CHARACTER_FRAME.height;
     context.save();
-    context.imageSmoothingEnabled = false;
+    // Nearest-neighbour is right only at integer scales. At the fractional scales the
+    // preview actually uses (~0.9), it drops pixel rows unevenly and reads as crunchy —
+    // high-quality filtering is what keeps this detailed painted art crisp.
+    const integerScale = Math.abs(scale - Math.round(scale)) < 0.001;
+    context.imageSmoothingEnabled = !integerScale;
+    if (!integerScale) context.imageSmoothingQuality = 'high';
     context.drawImage(
       composite,
       Math.round(feetX - CHARACTER_FRAME.feetX * scale),
@@ -270,6 +304,44 @@ export class LayeredCharacterRenderer {
     );
     context.restore();
     return true;
+  }
+
+  /**
+   * A small preview of what ONE option looks like on the player's current character.
+   *
+   * This is what makes the picker visual instead of a wall of names: each grid cell shows
+   * the actual garment/hairstyle on the actual body, not the word "Textured Quiff".
+   * Head-attached categories are framed on the head; everything else shows the whole body.
+   * Results are cached like any other composite, so paging a grid is cheap.
+   */
+  async thumbnail(
+    base: CharacterAppearanceV2, category: LayerCategory, id: string | null,
+    width: number, height: number,
+  ): Promise<HTMLCanvasElement | null> {
+    const appearance = { ...base, [category]: id } as CharacterAppearanceV2;
+    const composite = await this.composite(appearance);
+    if (!composite) return null;
+
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(width));
+    out.height = Math.max(1, Math.round(height));
+    const ctx = out.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    // Source window: head-and-shoulders for head layers, full body otherwise.
+    const headFramed = HEAD_CATEGORIES.includes(category) || category === 'accessory';
+    const sw = headFramed ? 190 : CHARACTER_FRAME.width;
+    const sh = headFramed ? 190 : CHARACTER_FRAME.height;
+    const sx = headFramed ? HEAD_ANCHOR.x - sw / 2 : 0;
+    const sy = headFramed ? Math.max(0, HEAD_ANCHOR.y - 18) : 0;
+    // Contain, so nothing is cropped oddly at whatever cell size the UI asks for.
+    const scale = Math.min(out.width / sw, out.height / sh);
+    const dw = sw * scale, dh = sh * scale;
+    ctx.drawImage(composite, sx, sy, sw, sh,
+      Math.round((out.width - dw) / 2), Math.round((out.height - dh) / 2),
+      Math.round(dw), Math.round(dh));
+    return out;
   }
 
   clearCaches(): void { this.tintCache.clear(); this.compositeCache.clear(); }
