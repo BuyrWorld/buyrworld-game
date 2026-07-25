@@ -91,7 +91,8 @@ import { STRIKER_FEE, strikerReward } from './data/fairground.ts';
 import { timeOfDay as _timeOfDay, pickLine as _pickLine, convoLine as _convoLine, INTRO_NPCS, introLine as _introLine } from './data/dialogue.ts';
 import { GRID_TIERS, GRID_MAX_TIER, gridTier, gridBonus, gridNext } from './data/grid.ts';
 import { WEATHER_INFO, pickWeather, weatherDuration } from './data/weather.ts';
-import { preloadAll, drawSprite, getSprite, drawFurnitureTile } from './world/assets.ts';
+import { preloadAll, drawSprite, getSprite, loadSprite, drawFurnitureTile } from './world/assets.ts';
+import { NC_MASTER, NC_IMAGES, NC_ZONES, NC_PROPS, NC_ACTORS, themeLighting, themeStageDisplay, ncToPx, ncDepth, pickFrame } from './data/nightclubScene.ts';
 
 /* =====================================================
    BuyrWorld v0.8 — Vite+TS modular entry point
@@ -3522,7 +3523,8 @@ function interactObj(o){
     S.trespass = { active: false, homeId: null };
     S.fleeUntil = 0;
   }
-  if (o.tab === "nightclub"){ try{ _clubStartReveal(); }catch(e){}   // themed-night entry reveal
+  if (o.tab === "nightclub"){ try{ _ncPreload(); }catch(e){}   // lazy-load the v1 venue art
+    try{ _clubStartReveal(); }catch(e){}   // themed-night entry reveal
     setTimeout(()=>{ try{ if (S.tab==="nightclub") _maybeClubEvent(); }catch(e){} }, 2400); }   // occasional dynamic event, after the reveal
   renderNav(); renderMain(); showZoneCard(o.tab);
 }
@@ -7655,6 +7657,10 @@ function _clubDo(id){
   _clubSkipReveal();
   const _th = clubTheme();
   MUSIC.unlocked = true;
+  // nudge the relevant v1 actor into a reactive clip for a few seconds
+  if (!S.club) S.club = {};
+  const _reactor = { dj:['frosty','celebrate'], bar:['bartender','serve'], roxy:['roxy','talk'], bouncer:['bouncer','check'], vip:['viphost','greet'] }[id];
+  if (_reactor) S.club._act = { id:_reactor[0], state:_reactor[1], until: Date.now()+4000 };
   if (id==='dance'){
     S.danceBuff = Date.now() + 5*60000;
     const _moves = ['bust a move','throw some shapes','find the groove','own the floor'];
@@ -7780,8 +7786,131 @@ function _maybeClubEvent(){
 }
 // The rebuilt Club Featherstone — a wide 16:9 industrial-warehouse venue with distinct
 // zones (entrance, dance floor, DJ stage, bar, lounge, VIP), theme-driven lighting, a
+// ---- Nightclub Asset Pack v1 integration -------------------------------------------
+// Lazy-load every club image once, on first entry. getSprite() returns null until loaded.
+let _ncPreloaded = false;
+function _ncPreload(){ if (_ncPreloaded) return; _ncPreloaded = true;
+  for (const key in NC_IMAGES) loadSprite('nc_'+key, NC_IMAGES[key]);
+}
+// Ready = the architectural plate has decoded. Until then we fall back to the procedural
+// scene, so entry is never blocked and a failed asset degrades gracefully.
+function _ncReady(){ return !!getSprite('nc_architecture'); }
+// Resolve a prop token to a concrete image key by theme/state.
+function _ncPropKey(token, themeId){
+  if (token === 'stageDisplay') return themeStageDisplay(themeId);
+  if (token === 'bar') return (S.club && S.club.incidentDone && clubIncidentFor().id==='bar_short') ? 'bar_shortage' : 'bar_full';
+  if (token === 'gate') return (S.club && S.club.vip) ? 'gate_open' : 'gate_closed';
+  return token;
+}
+// Draw a v1 sprite scaled by the master→canvas factor, anchored feet-at-(x,y) (or centre).
+function _ncBlit(ctx, key, x, y, m2c, scale=1, anchor='bottom'){
+  const img = getSprite('nc_'+key); if (!img) return;
+  const w = img.naturalWidth * m2c * scale, h = img.naturalHeight * m2c * scale;
+  const dx = Math.round(x - w/2), dy = Math.round(anchor==='center' ? y - h/2 : y - h);
+  ctx.drawImage(img, dx, dy, Math.round(w), Math.round(h));
+}
+// Deterministic crowd layout on the dance floor (static distinct bodies — no fake tween).
+let _ncCrowd = null, _ncCrowdKey = '';
+function _ncCrowdList(){
+  const key = ((S.settings&&S.settings.crowd)||'standard');
+  if (_ncCrowd && _ncCrowdKey===key) return _ncCrowd;
+  const n = key==='low'?10 : key==='high'?30 : 20;
+  let seed = 20260101; const rnd=()=>{ seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x7fffffff; };
+  const arr=[];
+  for (let i=0;i<n;i++){
+    const a = rnd()*Math.PI*2, r = Math.sqrt(rnd());               // even fill of an ellipse
+    arr.push({ x:0.5 + Math.cos(a)*0.20*r, y:0.55 + Math.sin(a)*0.16*r,
+      body:'dancer_'+(1+Math.floor(rnd()*8)), h:22+rnd()*8, phase:rnd()*6, scale:0.9+rnd()*0.25 });
+  }
+  _ncCrowd = arr; _ncCrowdKey = key; return arr;
+}
+// The composited v1 nightclub. Render order follows the pack README:
+// plate → props → lighting → depth-sorted actors → foreground occlusion → pill/reveal.
+function _drawNightclubV1(ctx, t, W, H){
+  const _th = clubTheme();
+  const calm = _clubCalm();
+  const m2c = W / NC_MASTER.w;                 // master→canvas scale (same 16:9 ratio)
+  const elapsed = t*1000;
+  const _smooth = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = true;            // painted art, not pixel sprites
+  // 1. architectural plate (fills the canvas)
+  { const img=getSprite('nc_architecture'); if (img) ctx.drawImage(img, 0, 0, W, H); }
+  // 2. props (back→front by layer)
+  for (const p of [...NC_PROPS].sort((a,b)=>(a.layer||0)-(b.layer||0))){
+    const key = _ncPropKey(p.img, _th.id); const px = ncToPx(p, W, H);
+    _ncBlit(ctx, key, px.x, px.y, m2c, p.scale||1, p.anchor||'bottom');
+  }
+  // 3. theme lighting overlay (screen blend, under the actors)
+  { const lk=themeLighting(_th.id, calm); const img=getSprite('nc_'+lk);
+    if (img){ ctx.save(); ctx.globalCompositeOperation = calm?'source-over':'screen';
+      ctx.globalAlpha = calm?0.5:(0.55+ (calm?0:_clubBeat(t)*0.25)); ctx.drawImage(img,0,0,W,H); ctx.restore(); } }
+  // 4. actors + crowd + player, depth-sorted by foot Y
+  const draws = [];
+  for (const a of NC_ACTORS){
+    const z = NC_ZONES[a.zone]; const px = ncToPx(z, W, H);
+    const st = _ncActorState(a.id);
+    const frame = pickFrame(a.clips[st]||a.clips.idle, elapsed, 0);
+    draws.push({ y:px.y, fn:()=>{ _ncShadow(ctx,px.x,px.y,a.h*0.5); _ncActorBlit(ctx,frame,px.x,px.y,a.h); } });
+  }
+  for (const d of _ncCrowdList()){
+    if (calm && (d.phase|0)%2) continue;                          // reduced-motion → thinner crowd
+    const px = ncToPx(d, W, H);
+    draws.push({ y:px.y, fn:()=>{ _ncShadow(ctx,px.x,px.y,d.h*0.45); _ncActorBlit(ctx,d.body,px.x,px.y,d.h*d.scale); } });
+  }
+  // the player (existing vector sprite), depth-sorted in with everyone
+  draws.push({ y:IP.y, fn:()=>{ ctx.imageSmoothingEnabled=false;
+    drawPerson(ctx, Math.round(IP.x), Math.round(IP.y), plHair(), plShirt(), t, IP.moving, IP.facing, null, IP.dir, plSkin(), plTrousers(), null, plGender()==='female', 0.9, plHat(), plHatColor(), plOpts());
+    ctx.imageSmoothingEnabled=true; } });
+  draws.sort((a,b)=>a.y-b.y).forEach(d=>d.fn());
+  // 5. foreground occlusion (over everyone)
+  { const img=getSprite('nc_foreground'); if (img) ctx.drawImage(img, 0, 0, W, H); }
+  ctx.imageSmoothingEnabled = _smooth;
+  // 6. theme pill + skippable entry reveal (UI, on top)
+  const neon=_th.neon, neon2=_th.neon2;
+  const pill=_th.emoji+" "+_th.name.toUpperCase();
+  ctx.font="700 8px 'IBM Plex Mono',monospace"; const pw=ctx.measureText(pill).width+16;
+  ctx.fillStyle="rgba(6,6,14,.72)"; ctx.fillRect(W/2-pw/2,4,pw,14); ctx.strokeStyle=neon; ctx.lineWidth=1; ctx.strokeRect(W/2-pw/2,4,pw,14);
+  ctx.fillStyle=neon; ctx.textAlign="center"; ctx.fillText(pill,W/2,14); ctx.textAlign="left";
+  if(_clubRevealActive()){
+    const now=(typeof performance!=='undefined'?performance.now():Date.now()); const p=(now-_clubRevealAt)/CLUB_REVEAL_MS;
+    const alpha = p<0.15 ? p/0.15 : p>0.75 ? Math.max(0,(1-p)/0.25) : 1;
+    ctx.globalAlpha=alpha*0.85; ctx.fillStyle="#05050c"; ctx.fillRect(0,0,W,H); ctx.globalAlpha=alpha;
+    ctx.fillStyle=neon; ctx.font="700 16px 'IBM Plex Mono',monospace"; ctx.textAlign="center"; ctx.fillText(_th.emoji+"  CLUB FEATHERSTONE", W/2, H/2-16);
+    ctx.fillStyle="#eef2ff"; ctx.font="700 13px 'IBM Plex Mono',monospace"; ctx.fillText("Tonight: "+_th.name, W/2, H/2+4);
+    ctx.fillStyle=neon2; ctx.font="9px 'IBM Plex Mono',monospace"; ctx.fillText(_th.tag, W/2, H/2+20);
+    ctx.fillStyle="#ffd23c"; ctx.font="700 9px 'IBM Plex Mono',monospace"; ctx.fillText("Tonight's bonus: dance for action speed +15%", W/2, H/2+34);
+    ctx.fillStyle="rgba(255,255,255,.5)"; ctx.font="8px 'IBM Plex Mono',monospace"; ctx.fillText("tap / press to enter", W/2, H/2+48);
+    ctx.textAlign="left"; ctx.globalAlpha=1;
+  }
+}
+// A v1 character sprite, feet-anchored, height h (logical px), integer position.
+function _ncActorBlit(ctx, key, x, y, h){
+  const img = getSprite('nc_'+key); if (!img) return;
+  const w = h * (img.naturalWidth/img.naturalHeight);
+  ctx.drawImage(img, Math.round(x-w/2), Math.round(y-h), Math.round(w), Math.round(h));
+}
+// A soft contact shadow under an actor's feet.
+function _ncShadow(ctx, x, y, r){
+  const img = getSprite('nc_contact_shadow');
+  if (img){ const w=r*2, hh=r*0.7; ctx.globalAlpha=0.55; ctx.drawImage(img, Math.round(x-w/2), Math.round(y-hh/2), Math.round(w), Math.round(hh)); ctx.globalAlpha=1; }
+  else { ctx.fillStyle="rgba(0,0,0,.3)"; ctx.beginPath(); ctx.ellipse(x,y,r,r*0.35,0,0,7); ctx.fill(); }
+}
+// Contextual actor state (which clip to play). Reacts to club state; defaults to a
+// sensible "working" loop. Frosty mixes; the bartender serves; others idle until a
+// dialogue/interaction bumps them (recorded on S.club._act).
+function _ncActorState(id){
+  const act = S.club && S.club._act;
+  if (act && act.id===id && Date.now() < act.until) return act.state;
+  if (id==='frosty') return 'mix';
+  if (id==='bartender') return 'serve';
+  return 'idle';
+}
 // pooled crowd and a skippable entry reveal. Drawn in the 480×270 club canvas.
 function drawNightclub(ctx, t, W, H){
+  // Asset Pack v1: once the real venue art has loaded, composite it; otherwise fall back
+  // to the procedural scene below (so the club is never broken while images load/if they
+  // fail). This is the safe integration path.
+  if (_ncReady()){ _drawNightclubV1(ctx, t, W, H); return; }
   const _th = clubTheme();
   const beat = _clubBeat(t);                 // 0..1 deterministic (audio-independent)
   const calm = _clubCalm();
