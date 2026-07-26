@@ -21,7 +21,7 @@ import { DEFAULT_APPEARANCE_V2, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS, OPTIO
   applyPreset, randomAppearanceV2, resolveCompatibility, availableOptions, labelFor, colorHex,
   type CharacterAppearanceV2, type LayerCategory } from './player/characterCreator/characterPack.ts';
 import { LayeredCharacterRenderer, appearanceKey } from './player/characterCreator/layeredRenderer.ts';
-import { drawPixelCharacterFramed, drawPixelFace, pixelCharacterThumb, paintHeadLayers, paintTopDetail }
+import { drawPixelCharacterFramed, drawPixelFace, pixelCharacterThumb, thumbBandFor, PIXEL_BOUNDS, paintHeadLayers, paintTopDetail }
   from './player/characterCreator/pixelCharacter.ts';
 import { loadAppearance, migrateLegacyAppearance } from './player/characterCreator/migration.ts';
 import { VILLAGERS } from './data/villagers.ts';
@@ -11209,13 +11209,13 @@ function _ccRepaint(){
 const _ccPixelThumb = pixelCharacterThumb;
 function _ccFillThumbs(category: LayerCategory, ids: (string|null)[], base: CharacterAppearanceV2){
   const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  const headFramed = category === 'hair' || category === 'facial' || category === 'headwear' || category === 'accessory';
+  const band = thumbBandFor(category);
   for (const id of ids){
     const host = document.querySelector(`[data-cc-thumb="${id === null ? '' : id}"]`) as HTMLElement;
     if (!host) continue;
     const box = host.getBoundingClientRect();
     const appearance = { ...base, [category]: id } as CharacterAppearanceV2;
-    const canvas = _ccPixelThumb(appearance, headFramed, (box.width || 56) * dpr, (box.height || 56) * dpr);
+    const canvas = _ccPixelThumb(appearance, band, (box.width || 56) * dpr, (box.height || 56) * dpr);
     canvas.style.width = '100%'; canvas.style.height = '100%';
     host.textContent = ''; host.appendChild(canvas);
   }
@@ -11227,7 +11227,7 @@ function _ccFillPresetThumbs(presets: any[]){
     const host = document.querySelector(`[data-cc-pthumb="${preset.id}"]`) as HTMLElement;
     if (!host) continue;
     const box = host.getBoundingClientRect();
-    const canvas = _ccPixelThumb(applyPreset(preset.id), false, (box.width || 56) * dpr, (box.height || 74) * dpr);
+    const canvas = _ccPixelThumb(applyPreset(preset.id), PIXEL_BOUNDS, (box.width || 56) * dpr, (box.height || 74) * dpr);
     canvas.style.width = '100%'; canvas.style.height = '100%';
     host.textContent = ''; host.appendChild(canvas);
   }

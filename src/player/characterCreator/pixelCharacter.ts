@@ -144,7 +144,9 @@ export const HEADWEAR_SHAPES: Record<string, Rect[]> = {
 export const TOP_SHAPES: Record<string, {
   height: number; sleeve: number; inset?: number; base?: Role; detail?: Rect[];
 }> = {
-  top_crew_tee: { height: 10, sleeve: 4, detail: [[-2, -6, 4, 1, 'shade']] },
+  // A crew tee is plain — its neckline rect read as a red gash across the chest at preview
+  // size. Short sleeves and no collar are what distinguish it.
+  top_crew_tee: { height: 10, sleeve: 4 },
   top_polo: { height: 10, sleeve: 4, detail: [[-3, -6, 6, 2, 'white'], [-1, -5, 1, 3, 'shade']] },
   top_henley: { height: 10, sleeve: 5, detail: [[-1, -6, 1, 4, 'shade'], [1, -5, 1, 1, 'white'], [1, -3, 1, 1, 'white']] },
   top_sweatshirt: { height: 10, sleeve: 8, detail: [[-3, -6, 6, 1, 'shade'], [-6, 2, 12, 2, 'shade']] },
@@ -459,6 +461,24 @@ export const PIXEL_HEAD = { top: -25, bottom: -4 };
  * to almost nothing. Stops at the chin instead, while still clearing the tallest hair.
  */
 export const PIXEL_FACE = { top: -25, bottom: -5 };   // -5 leaves the chin and a beard room
+/**
+ * Legs and feet, for the categories that only change down there. `halfWidth` matters as much
+ * as the vertical band: scaling a legs-only crop to the full body width leaves the feet tiny
+ * in the middle of a mostly-empty cell.
+ */
+export const PIXEL_LEGS = { top: -1, bottom: 12, halfWidth: 8 };
+/**
+ * Which slice of the character a category's thumbnails should show.
+ *
+ * Framing every non-head category on the whole body made the footwear grid eight identical
+ * pictures — a shoe is three pixels tall on a full-length figure. Show the part that
+ * actually changes.
+ */
+export function thumbBandFor(category: string): { top: number; bottom: number; halfWidth?: number } {
+  if (category === 'hair' || category === 'facial' || category === 'headwear' || category === 'accessory') return PIXEL_HEAD;
+  if (category === 'shoes') return PIXEL_LEGS;
+  return PIXEL_BOUNDS;
+}
 
 
 /** Head-and-hair only, scaled to fill a small box — the "my name is" badge. */
@@ -526,19 +546,17 @@ export function drawPixelCharacterFramed(
  * callers can drop it straight into a grid cell.
  */
 export function pixelCharacterThumb(
-  appearance: CharacterAppearanceV2, headFramed: boolean, width: number, height: number,
+  appearance: CharacterAppearanceV2, band: { top: number; bottom: number; halfWidth?: number },
+  width: number, height: number,
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
-  const top = headFramed ? PIXEL_HEAD.top : PIXEL_BOUNDS.top;
-  const bottom = headFramed ? PIXEL_HEAD.bottom : PIXEL_BOUNDS.bottom;
-  const scale = Math.min(
-    canvas.width / (PIXEL_BOUNDS.halfWidth * 2 + 2),
-    canvas.height / (bottom - top),
-  );
+  const { top, bottom } = band;
+  const half = band.halfWidth ?? PIXEL_BOUNDS.halfWidth;
+  const scale = Math.min(canvas.width / (half * 2 + 2), canvas.height / (bottom - top));
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.scale(scale, scale);
   ctx.translate(0, -(top + bottom) / 2);                 // centre the chosen band in the cell

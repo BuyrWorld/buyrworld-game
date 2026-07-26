@@ -539,10 +539,15 @@ describe('Pixel character — 8-bit shape coverage', () => {
 });
 
 describe('Character pack — curation vs banning', () => {
-  it('offers exactly one grid page per category', () => {
-    // Eight is CC_PER_PAGE, so no category needs a pager. That is the point of the trim.
-    for (const category of ['hair', 'facial', 'headwear', 'top', 'bottom', 'shoes', 'outerwear', 'accessory'] as LayerCategory[])
-      expect(offeredIds(category).length, `${category} should offer one page`).toBe(8);
+  it('every category fits on ONE grid page, counting the None cell', () => {
+    // CC_PER_PAGE is 8. Optional categories prepend a "None" option, so they can only offer
+    // seven — eight plus None spilled a single lonely option onto a second page and put the
+    // pager back on four tabs, which is the mess the trim existed to remove.
+    const PER_PAGE = 8;
+    for (const category of ['hair', 'facial', 'headwear', 'top', 'bottom', 'shoes', 'outerwear', 'accessory'] as LayerCategory[]) {
+      const cells = availableOptions(category, DEFAULT_APPEARANCE_V2).length;
+      expect(cells, `${category} shows ${cells} cells and would need a pager`).toBeLessThanOrEqual(PER_PAGE);
+    }
   });
 
   it('withheld art stays VALID so hand-designed presets keep their pieces', () => {

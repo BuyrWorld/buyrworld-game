@@ -107,10 +107,13 @@ export const WITHHELD_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
   body: ['body_average_b', 'body_athletic_a', 'body_athletic_b', 'body_broad_a', 'body_broad_b'],
   hair: ['hair_textured_quiff', 'hair_undercut', 'hair_shoulder_straight', 'hair_tight_curls',
     'hair_locs', 'hair_ponytail', 'hair_mohawk', 'hair_asymmetric_sweep'],
+  // The OPTIONAL categories keep one fewer, because their grid also carries a "None" cell:
+  // seven plus None is the same single page, where eight plus None spilled one lonely option
+  // onto a second page and put the pager back on four of the tabs.
   facial: ['face_boxed_beard', 'face_chinstrap', 'face_long_beard', 'face_cheek_scar',
-    'face_brow_scar', 'face_subtle_eyeliner', 'face_blush', 'face_beauty_mark'],
+    'face_brow_scar', 'face_subtle_eyeliner', 'face_blush', 'face_beauty_mark', 'face_lipstick'],
   headwear: ['hat_fedora', 'hat_bandana', 'hat_visor', 'hat_backwards_cap', 'hat_trapper',
-    'hat_beret', 'hat_newsboy', 'hat_club_visor'],
+    'hat_beret', 'hat_newsboy', 'hat_club_visor', 'hat_headband'],
   top: ['top_henley', 'top_sweatshirt', 'top_checked_overshirt',
     'top_sports_jersey', 'top_work_shirt', 'top_metallic_club', 'top_roll_sleeve'],
   bottom: ['bottom_relaxed_chinos', 'bottom_work_trousers', 'bottom_denim_shorts',
@@ -119,9 +122,11 @@ export const WITHHELD_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
   shoes: ['shoes_lace_boots', 'shoes_loafers', 'shoes_platform_boots', 'shoes_safety',
     'shoes_skate', 'shoes_smart_trainers', 'shoes_dress_boots', 'shoes_slippers'],
   outerwear: ['outer_trench', 'outer_utility_vest', 'outer_cardigan', 'outer_wool_coat',
-    'outer_cropped_club', 'outer_varsity', 'outer_zip_hoodie', 'outer_suit_jacket'],
+    'outer_cropped_club', 'outer_varsity', 'outer_zip_hoodie', 'outer_suit_jacket',
+    'outer_bomber'],
   accessory: ['acc_aviators', 'acc_stud_earrings', 'acc_pendant', 'acc_chain',
-    'acc_watch', 'acc_face_mask', 'acc_nose_ring', 'acc_brow_piercing'],
+    'acc_watch', 'acc_face_mask', 'acc_nose_ring', 'acc_brow_piercing',
+    'acc_crossbody_bag'],   // a bag is invisible in the head-framed accessory cells anyway
 };
 export function isBanned(category: LayerCategory, id: string | null): boolean {
   return id !== null && (BANNED_IDS[category]?.includes(id) ?? false);

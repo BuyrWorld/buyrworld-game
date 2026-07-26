@@ -561,11 +561,31 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 /* No image-rendering:pixelated here — the composite is drawn at a fractional scale, where
    nearest-neighbour reads as crunchy. The canvas backing store is sized to CSS x DPR in
    _ccSizePreviewCanvas, so there is exactly one resample and it is a good one. */
-/* Must fit INSIDE .cc-stage (flex-basis 302px) and leave room for the name and the tool
-   buttons below it. At 344x458 the canvas was wider than its own column and the stage stood
-   ~540px tall, so the name and the Randomise/Reset row spilled out of the panel and landed
-   on top of the footer. */
-#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:286px; height:380px; }
+/* The pedestal ABSORBS whatever height is left after the name and the tool buttons, rather
+   than claiming a fixed one. Any fixed height is wrong at some viewport: at 380px the stage
+   needed 462px inside a 406px row, so the name and the Randomise/Reset row spilled past the
+   bottom and landed on top of the footer nav — "Back" sat on top of "Randomise". Growing
+   into the space left over cannot overflow. The canvas backing store follows its CSS box in
+   _ccSizePreviewCanvas, and the character is framed to fit whatever aspect results. */
+/* The canvas is taken OUT OF FLOW. It absorbs the leftover height via the pedestal's
+   flex-grow, but its own size must not feed back into layout: with height:100% in flow,
+   _ccSizePreviewCanvas resizing the backing store each frame re-triggered layout, the stage
+   height oscillated, and every control below it jittered — Playwright called the Randomise
+   button "not stable" and a player would have seen it twitching. Absolute positioning breaks
+   the loop: the pedestal's height is decided by flex alone. */
+/* The preview keeps a DEFINITE height, and that is deliberate.
+ *
+ * Letting the pedestal flex to fill the leftover space read as the tidier answer and was
+ * worse: with no intrinsic height in the stage, the row's height came from the options panel
+ * instead, and that panel changes height as its thumbnails render — so the whole footer
+ * shifted under the player mid-load. Playwright called Play Now "not stable" and six specs
+ * timed out clicking it. A fixed stage keeps everything below it still.
+ *
+ * 316 is chosen to FIT: pedestal padding 16 + 316 + gap 8 + name 21 + gap 8 + tools 29 = 398,
+ * inside the ~406 the row gets at an 820px viewport. The old 380 needed 462 and overflowed,
+ * which is what put "Back" on top of "Randomise". Smaller screens are handled by the media
+ * query below. */
+#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:284px; height:316px; }
 .cc-pv-name{ font-family:'Press Start 2P',monospace; font-size:14px; color:var(--text); letter-spacing:1px; text-align:center; word-break:break-word; max-width:230px; }
 .cc-tools{ display:flex; gap:8px; }
 .cc-tool{ background:var(--panel2); border:1px solid var(--edge); color:var(--dim); font-family:'IBM Plex Mono',monospace; font-size:11px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:all .12s; }
@@ -607,7 +627,13 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
   transition:all .12s; position:relative; }
 .cc-sw:hover{ transform:scale(1.12); border-color:var(--amber); z-index:1; }
 .cc-sw.sel{ border-color:var(--cyan); box-shadow:0 0 0 2px rgba(55,200,255,.35); }
-.cc-colour-group{ margin-bottom:7px; }
+/* Cap the swatch size. In a 16-column grid of 1fr with aspect-ratio:1 each swatch grew to
+   ~32px, and seven colour sets then stood taller than the panel — the Founder name field and
+   its label were pushed down on top of the footer nav. Capping keeps all seven sets in view
+   without giving #wiz-options an internal scrollbar, which this creator deliberately avoids
+   so it stays usable from a controller. */
+.cc-sw{ max-width:22px; }
+.cc-colour-group{ margin-bottom:5px; }
 .cc-colour-group:last-child{ margin-bottom:0; }
 /* per-category prev/next stepper */
 .cc-stepper{ display:inline-flex; align-items:center; gap:6px; }
