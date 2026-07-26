@@ -11090,6 +11090,16 @@ let _ccPreloaded = false;
 let _ccComposite: HTMLCanvasElement | null = null;
 /** True once the creator preview has painted the 8-bit character at least once. */
 let _ccPainted = false;
+/**
+ * Has the player actually customised anything in the creator?
+ *
+ * Quick Start rolls a random character, which is right when someone skips the creator — but
+ * "Play Now" is the big green button ON the creator screen, so anyone who spent time
+ * choosing a look and then pressed the most prominent button had every choice thrown away
+ * and a stranger walked into Featherstone. Quick Start now only randomises an untouched
+ * character.
+ */
+let _ccTouched = false;
 
 /**
  * Re-compose the preview for the current appearance. Async, and guarded by the renderer's
@@ -11280,6 +11290,7 @@ function showTitle(){
   const _ccSet = (patch: Partial<CharacterAppearanceV2>) => {
     const { appearance, notes } = resolveCompatibility({ ..._ccAppearance(), ...patch } as CharacterAppearanceV2);
     S.appearanceV2 = appearance;
+    _ccTouched = true;                                     // Quick Start must not overwrite this
     _ccSyncLegacy();
     _noteEl.textContent = notes.length ? notes[0].message : '';
     _renderCreator();
@@ -11376,6 +11387,7 @@ function showTitle(){
       _stepCnt.textContent = `${PRESETS.length} presets`;
       _optsEl.querySelectorAll('[data-cc-preset]').forEach(b=>(b as HTMLElement).onclick=()=>{
         S.appearanceV2 = applyPreset((b as HTMLElement).dataset.ccPreset!);
+        _ccTouched = true;
         _ccSyncLegacy();
         _noteEl.textContent = '';
         _ccRepaint();
@@ -11414,8 +11426,8 @@ function showTitle(){
   // Randomise / Reset / Presets live beside the preview and persist across categories.
   const _rndBtn = document.querySelector('[data-wiz-random]') as HTMLElement;
   const _rstBtn = document.querySelector('[data-wiz-reset]') as HTMLElement;
-  if (_rndBtn) _rndBtn.onclick = ()=>{ S.appearanceV2 = randomAppearanceV2(); _ccSyncLegacy(); _noteEl.textContent=''; _ccRepaint(); _renderCreator(); };
-  if (_rstBtn) _rstBtn.onclick = ()=>{ S.appearanceV2 = Object.assign({}, DEFAULT_APPEARANCE_V2); _ccSyncLegacy(); _noteEl.textContent=''; _ccRepaint(); _renderCreator(); };
+  if (_rndBtn) _rndBtn.onclick = ()=>{ S.appearanceV2 = randomAppearanceV2(); _ccTouched = true; _ccSyncLegacy(); _noteEl.textContent=''; _ccRepaint(); _renderCreator(); };
+  if (_rstBtn) _rstBtn.onclick = ()=>{ S.appearanceV2 = Object.assign({}, DEFAULT_APPEARANCE_V2); _ccTouched = true; _ccSyncLegacy(); _noteEl.textContent=''; _ccRepaint(); _renderCreator(); };
   if (_input) _input.oninput = ()=>{ if (_pvName) _pvName.textContent = _input.value.trim() || 'Founder'; };
   _backBtn.onclick = ()=>{ if(_ccTab>0){ _ccTab--; _noteEl.textContent=''; _renderCreator(); } };
   _nextBtn.onclick = ()=>{ if(_ccTab < CC_TABS.length-1){ _ccTab++; _noteEl.textContent=''; _renderCreator(); } };
@@ -11465,8 +11477,14 @@ function showTitle(){
   // Quick Start — a random character and a default name, straight into the game.
   const _btnQuick = document.getElementById("btn-quick") as HTMLButtonElement;
   if (_btnQuick) _btnQuick.onclick = () => {
-    S.appearance = randomAppearance();
-    S.appearanceV2 = randomAppearanceV2();   // Quick Start rolls a valid modular character too
+    // Only roll a stranger for someone who skipped the creator. "Play Now" sits ON the
+    // creator screen, so discarding a look the player just built was the opposite of
+    // what pressing it meant.
+    if (!_ccTouched) {
+      S.appearance = randomAppearance();
+      S.appearanceV2 = randomAppearanceV2();
+      _ccSyncLegacy();                       // keep the world sprite's legacy fields in step
+    }
     const _r = cleanName(_input.value);
     const _n = _r.ok ? _r.name : "Founder";   // Quick Start: a sensible default if blank
     toast(`⚡ Quick start! Welcome, ${_n}.`);
@@ -18981,6 +18999,47 @@ function modalIsOpen(){ return !!(_MODAL_STACK && _MODAL_STACK.length); }
 function _firstFocusable(scope: HTMLElement){
   return (Array.from(scope.querySelectorAll(FOCUS_SEL)) as HTMLElement[]).find(_elVisible) || null;
 }
+/**
+ * A selector that finds this control again after its panel re-renders.
+ *
+ * Ordered by how stable each attribute is: an id is unique, the data-* action attributes the
+ * UI already uses are next, and an inline onclick is the last resort — which is exactly what
+ * identifies the Flagship CTA. Returns null when nothing distinguishing exists, in which case
+ * focus restoration just falls back to the original node reference.
+ */
+function _focusKey(el: HTMLElement | null): string | null {
+  if (!el || !el.tagName) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  for (const attr of ['data-act', 'data-nav', 'data-tab', 'data-step', 'data-c2c', 'data-cc-opt']){
+    const v = el.getAttribute(attr);
+    if (v) return `[${attr}="${CSS.escape(v)}"]`;
+  }
+  const onclick = el.getAttribute('onclick');
+  if (onclick) return `${el.tagName.toLowerCase()}[onclick="${CSS.escape(onclick)}"]`;
+  return null;
+}
+/**
+ * A periodic re-render that does not steal the player's place.
+ *
+ * Several tabs rebuild themselves on a timer to tick live values — the Contracts tab does it
+ * every second for its deadlines. renderMain() replaces the whole panel, so a keyboard or
+ * controller player holding focus on a button lost it once per second, and any modal opened
+ * from that panel could not restore focus on close because its opener no longer existed.
+ *
+ * So: never re-render underneath an open modal — nothing there is visible or interactive —
+ * and otherwise put focus back on the equivalent control afterwards.
+ */
+function _liveRender(){
+  if (_MODAL_STACK.length) return;
+  const active = document.activeElement as HTMLElement | null;
+  const key = (active && active !== document.body) ? _focusKey(active) : null;
+  renderMain();
+  if (!key) return;
+  const again = document.querySelector(key) as HTMLElement | null;
+  if (again && again !== document.activeElement && _elVisible(again)){
+    try { again.focus({ preventScroll: true }); } catch (e) { /* not focusable any more */ }
+  }
+}
 function openModal(id: string, buildInner: ()=>string, opts: any = {}){
   // idempotent: never stack a duplicate of the same modal
   const existing = _MODAL_STACK.find(m => m.id === id);
@@ -18994,9 +19053,14 @@ function openModal(id: string, buildInner: ()=>string, opts: any = {}){
   el.innerHTML = buildInner();
   const _ae = document.activeElement as HTMLElement;
   const prevFocus = (_ae && _isActivatable(_ae)) ? _ae : (_lastUiControl || _ae);   // restore to the opener on close (req 5)
+  // …and a way to FIND it again. Panels re-render while a modal is open, which replaces the
+  // opener with an identical new node; the stored reference is then detached and restoring
+  // focus silently does nothing, stranding controller and keyboard players wherever the
+  // browser drops them. The key lets close re-query the live equivalent.
+  const prevFocusKey = _focusKey(prevFocus);
   _modalLayer().appendChild(el);
   document.body.classList.add('modal-open');
-  _MODAL_STACK.push({ id, el, prevFocus, onClose: opts.onClose });
+  _MODAL_STACK.push({ id, el, prevFocus, prevFocusKey, onClose: opts.onClose });
   if (opts.backdropClose !== false) el.addEventListener('mousedown', e => { if (e.target === el) closeModal(id); });
   if (typeof opts.wire === 'function') opts.wire(el);
   const focusEl = (opts.initialFocus && el.querySelector(opts.initialFocus)) || _firstFocusable(el);
@@ -19017,8 +19081,20 @@ function closeModal(id: string){
     const f = _firstFocusable(top); if (f) _setUiFocus(f);
   } else {
     document.body.classList.remove('modal-open');           // release the scroll lock
-    const p = entry.prevFocus as HTMLElement | null;        // restore focus to the opener
-    if (p && typeof p.focus === 'function' && _elVisible(p)){ try{ p.focus({ preventScroll:true }); }catch(e){} }
+    // Restore focus to the opener. Prefer the original node, but fall back to re-querying
+    // it: a panel that re-rendered while the modal was open leaves the stored node detached.
+    const restoreFocus = () => {
+      let p = entry.prevFocus as HTMLElement | null;
+      if ((!p || !p.isConnected || !_elVisible(p)) && (entry as any).prevFocusKey){
+        p = document.querySelector((entry as any).prevFocusKey) as HTMLElement | null;
+      }
+      if (p && typeof p.focus === 'function' && _elVisible(p)){ try{ p.focus({ preventScroll:true }); }catch(e){} }
+    };
+    restoreFocus();
+    // …and again next frame. Closing a modal often triggers the panel underneath to
+    // re-render, which lands AFTER this restore and throws the freshly focused node away.
+    // Re-querying on the next frame catches that without waiting on any particular panel.
+    try { requestAnimationFrame(restoreFocus); } catch (e) { /* non-browser host */ }
   }
   updateGpPrompts();
   _drainPendingModals();
@@ -19435,11 +19511,11 @@ setInterval(()=>{
   // Defer these timed panel rebuilds while a pointer is held so a click in progress
   // can't be swallowed by a mid-click re-render (req 1/6). They resume next tick.
   const _busy = _uiPointerBusy();
-  if (!_busy && S.tab==="harbour_office" && (S.voyages||[]).length && Date.now()-_voyageRenderAt > 4000){ _voyageRenderAt = Date.now(); renderMain(); }
-  if (!_busy && S.tab==="police_cell" && Date.now()-_cellRenderAt > 1000){ _cellRenderAt = Date.now(); renderMain(); }   // tick the countdown / reveal the walk-out
-  if (!_busy && S.tab==="contracts" && Date.now()-_contractsRenderAt > 1000){ _contractsRenderAt = Date.now(); renderMain(); }   // live-tick the contract deadlines
-  if (!_busy && S.tab==="postoffice" && (S.procurement?.orders||[]).length && Date.now()-_postRenderAt > 1000){ _postRenderAt = Date.now(); renderMain(); }   // live-tick supplier delivery ETAs
-  if (!_busy && rollMarket(false) && S.tab === "trade") renderMain(); else if (_busy) rollMarket(false);
+  if (!_busy && S.tab==="harbour_office" && (S.voyages||[]).length && Date.now()-_voyageRenderAt > 4000){ _voyageRenderAt = Date.now(); _liveRender(); }
+  if (!_busy && S.tab==="police_cell" && Date.now()-_cellRenderAt > 1000){ _cellRenderAt = Date.now(); _liveRender(); }   // tick the countdown / reveal the walk-out
+  if (!_busy && S.tab==="contracts" && Date.now()-_contractsRenderAt > 1000){ _contractsRenderAt = Date.now(); _liveRender(); }   // live-tick the contract deadlines
+  if (!_busy && S.tab==="postoffice" && (S.procurement?.orders||[]).length && Date.now()-_postRenderAt > 1000){ _postRenderAt = Date.now(); _liveRender(); }   // live-tick supplier delivery ETAs
+  if (!_busy && rollMarket(false) && S.tab === "trade") _liveRender(); else if (_busy) rollMarket(false);
   const _itemsChanged = JSON.stringify(S.items) !== beforeItems;
   if (!_busy && _itemsChanged && (S.tab in SKILLS || S.tab==="contracts")) {
     renderMain(); updateHud();

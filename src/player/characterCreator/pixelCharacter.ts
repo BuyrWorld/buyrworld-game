@@ -79,13 +79,17 @@ export const HAIR_SHAPES: Record<string, Rect[]> = {
 // and edges now, one or two pixels thick, with the chin left visible.
 export const FACIAL_SHAPES: Record<string, Rect[]> = {
   face_stubble: [[-3, -8, 2, 1, 'hair'], [0, -8, 2, 1, 'hair'], [2, -8, 2, 1, 'hair'], [-4, -10, 1, 2, 'hair'], [4, -10, 1, 2, 'hair']],
-  face_moustache: [[-2, -10, 5, 1, 'hair']],
-  face_goatee: [[-1, -8, 3, 2, 'hair'], [-2, -10, 4, 1, 'hair']],
-  face_short_beard: [[-4, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -10, 5, 1, 'hair']],
-  face_full_beard: [[-5, -11, 1, 4, 'hair'], [5, -11, 1, 4, 'hair'], [-4, -7, 9, 2, 'hair'], [-2, -10, 5, 1, 'hair']],
-  face_boxed_beard: [[-4, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -10, 5, 1, 'hair'], [-3, -8, 1, 1, 'hair'], [3, -8, 1, 1, 'hair']],
-  face_chinstrap: [[-5, -11, 1, 4, 'hair'], [5, -11, 1, 4, 'hair'], [-4, -7, 9, 1, 'hair']],
-  face_long_beard: [[-5, -11, 1, 4, 'hair'], [5, -11, 1, 4, 'hair'], [-4, -7, 9, 2, 'hair'], [-2, -5, 5, 3, 'hair'], [-2, -10, 5, 1, 'hair']],
+  // The head occupies x -5..4 and y -16..-7, with the eyes on row -12/-11, the mouth on -8
+  // and the chin on -7. Anything at x=5 is off the side of the face — which is where the
+  // full beard, chinstrap and long beard used to put their right edge — and a moustache
+  // belongs on row -9, immediately above the mouth, not up at -10 under the eyes.
+  face_moustache: [[-2, -9, 5, 1, 'hair']],
+  face_goatee: [[-1, -8, 3, 2, 'hair'], [-2, -9, 4, 1, 'hair']],
+  face_short_beard: [[-5, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -9, 5, 1, 'hair']],
+  face_full_beard: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-4, -7, 8, 2, 'hair'], [-2, -9, 5, 1, 'hair']],
+  face_boxed_beard: [[-5, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -9, 5, 1, 'hair'], [-4, -8, 1, 1, 'hair'], [3, -8, 1, 1, 'hair']],
+  face_chinstrap: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-4, -7, 8, 1, 'hair']],
+  face_long_beard: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-4, -7, 8, 2, 'hair'], [-2, -5, 5, 3, 'hair'], [-2, -9, 5, 1, 'hair']],
   face_freckles: [[-3, -11, 1, 1, 'shade'], [-1, -10, 1, 1, 'shade'], [2, -11, 1, 1, 'shade'], [3, -10, 1, 1, 'shade']],
   face_cheek_scar: [[3, -12, 1, 3, 'shade']],
   face_brow_scar: [[-4, -14, 1, 3, 'shade']],
@@ -321,17 +325,29 @@ export function drawPixelCharacter(
   }
 
   // ---- shoes --------------------------------------------------------------
+  // Each shoe sits UNDER its own leg with the toe pointing outward. The legs occupy
+  // -L-1..-1 and 1..L+1, so the overhang goes left on the left foot and right on the right.
+  // Both shoes previously started from the same side, which pointed the right toe inward
+  // and drifted further off the leg the wider the shoe got.
   ctx.fillStyle = c.shoe;
   const sw = shoe.width, sy = 10 - shoe.rise;
-  ctx.fillRect(-L - 2, sy + legSwing * 0.4, sw, shoe.rise);
-  ctx.fillRect(0, sy - legSwing * 0.4, sw, shoe.rise);
-  if (shoe.heel) { ctx.fillRect(-L - 2, 10, 1, 1); ctx.fillRect(sw - 1, 10, 1, 1); }
+  const overhang = Math.max(0, sw - L);
+  const leftX = -L - 1 - overhang, rightX = 1;
+  ctx.fillRect(leftX, sy + legSwing * 0.4, sw, shoe.rise);
+  ctx.fillRect(rightX, sy - legSwing * 0.4, sw, shoe.rise);
+  if (shoe.heel) { ctx.fillRect(leftX, 10, 1, 1); ctx.fillRect(rightX + sw - 1, 10, 1, 1); }
 
   // ---- torso ---------------------------------------------------------------
   // Width comes from the BUILD, so a broad character gets a broad garment and the sleeves
   // still meet the shoulders. Fixed-width rects left the arms detached on broad builds.
   const inset = top.inset || 0;
   const halfTop = T - inset;
+  // The bare torso goes down FIRST, at full body width. A garment narrower than the body —
+  // a tank's inset, or a crop top's short height — then reveals shoulder and midriff rather
+  // than a hole, and the arms at ±T always have a body to attach to. Drawing only the
+  // garment left the tank top's arms floating two pixels clear of it.
+  ctx.fillStyle = c.skin;
+  ctx.fillRect(-T, -6 + breath, T * 2, 10);
   ctx.fillStyle = c[top.base || 'top'];
   ctx.fillRect(-halfTop, -6 + breath, halfTop * 2, top.height);
   if (top.sleeve > 0) {
