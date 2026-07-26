@@ -1132,6 +1132,12 @@ function _renderC2C(){
           <div style="font-size:calc(11px * var(--ui-scale));color:var(--dim);margin-top:6px;line-height:1.5"><b style="color:var(--text)">Why:</b> ${_c2cWhy(c)}</div>
         </div>`
       + _c2cSettlementBlock(c)
+      // The planned-vs-actual breakdown. _c2cPnlBlock was written for this review and then
+      // never wired in, so the screen showed what the money settled at but never WHY the
+      // plan and the outcome differed — which is the whole procurement lesson. Every cost
+      // line is itemised against what was planned: material, inbound, production, outbound
+      // and penalties.
+      + _c2cPnlBlock(c)
       + `<div style="background:var(--panel2);border:1px solid var(--edge);border-radius:6px;padding:9px 11px;margin-bottom:8px">
           ${row('Supplier scorecard', `${esc(supName)} · ${supNote} · ${supQ}% clean`)}
           ${row('Customer satisfaction', `${sat}%`, sat>=70?'var(--mint)':'#e0a45a')}

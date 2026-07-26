@@ -48,6 +48,26 @@ async function warp(page: Page, mins: number, ticks = 8) { await gate(page, 'c2c
 async function waitStage(page: Page, stage: string) {
   await expect.poll(async () => (await gate(page, 'c2cState'))?.stage, { timeout: 8000 }).toBe(stage);
 }
+/**
+ * Advance the frozen clock in small steps until a stage is reached, then stop.
+ *
+ * Production only completes when GAME time passes, but these strategies are also judged on
+ * whether they land ON TIME, so time cannot simply be thrown forward: warping a flat 30
+ * minutes finishes production and then blows the customer's due date, failing exactly the
+ * assertion the test exists to make. Stepping stops at the first tick that reaches the
+ * stage, spending the least game time that gets there.
+ *
+ * The step is ONE minute deliberately. The rush scenario's deadline is tight enough that
+ * even a 2-minute step overshoots it — production is ready at 8 and delivery lands at 10 —
+ * so a coarser step fails the very thing "expedite saved the deadline" is checking.
+ */
+async function warpUntilStage(page: Page, stage: string, step = 1, maxMins = 90) {
+  for (let spent = 0; spent <= maxMins; spent += step) {
+    if ((await gate(page, 'c2cState'))?.stage === stage) return;
+    await warp(page, step);
+  }
+  await waitStage(page, stage);            // one clear assertion if it never arrived
+}
 
 // Run the common opening: scenario → accept → choose supplier → raise PO.
 async function open(page: Page, scenario: string, supplier: string, qty: number, deliveryId = 'van') {
@@ -61,7 +81,10 @@ async function open(page: Page, scenario: string, supplier: string, qty: number,
 }
 // Finish from dispatch_decision → closed, then assert the money reconciles exactly.
 async function finishAndCheck(page: Page, startCoins: number) {
-  await waitStage(page, 'dispatch_decision');
+  // Production takes GAME time, and this suite freezes the clock, so it only moves when we
+  // warp it. Without this the run never reaches productionReadyAt, final_qc holds, and every
+  // strategy fails identically waiting for dispatch_decision.
+  await warpUntilStage(page, 'dispatch_decision');
   await click(page, 'dispatch');   // click() polls for the button (DOM lags the 250ms poll)
   await warp(page, 8);
   await waitStage(page, 'invoiced');
@@ -84,8 +107,7 @@ test.describe('Contract-to-Cash — four strategies', () => {
     await start(page);
     const c0 = await bal(page);
     await open(page, 'trailer', 'premium', 14, 'courier');
-    await warp(page, 6);                                   // premium lead is short
-    await waitStage(page, 'materials_accepted_or_quarantined');
+    await warpUntilStage(page, 'materials_accepted_or_quarantined');   // premium lead is short
     expect(await gate(page, 'c2cHasButton', 'inspect')).toBe(true);   // inspect offered
     await click(page, 'inspect');
     await click(page, 'resolve:rework');                   // fix any defects → full quality
@@ -102,8 +124,7 @@ test.describe('Contract-to-Cash — four strategies', () => {
     await start(page);
     const c0 = await bal(page);
     await open(page, 'supplier_shortfall', 'budget', 16, 'van');
-    await warp(page, 16);                                  // budget lead is long
-    await waitStage(page, 'materials_accepted_or_quarantined');
+    await warpUntilStage(page, 'materials_accepted_or_quarantined');   // budget lead is long
     await click(page, 'resolve:hold');
     await waitStage(page, 'production');
     await click(page, 'run_production');
@@ -115,8 +136,7 @@ test.describe('Contract-to-Cash — four strategies', () => {
     await start(page);
     const c0 = await bal(page);
     await open(page, 'quality_crisis', 'standard', 14, 'van');
-    await warp(page, 8);
-    await waitStage(page, 'materials_accepted_or_quarantined');
+    await warpUntilStage(page, 'materials_accepted_or_quarantined');
     await click(page, 'inspect');
     expect(await gate(page, 'c2cHasButton', 'resolve:accept')).toBe(true);
     await click(page, 'resolve:accept');                   // gamble: keep the bad bars
@@ -132,8 +152,7 @@ test.describe('Contract-to-Cash — four strategies', () => {
     await open(page, 'rush', 'standard', 14, 'courier');
     expect(await gate(page, 'c2cHasButton', 'intervene:expedite')).toBe(true);
     await click(page, 'intervene:expedite');               // pay to beat the tight deadline
-    await warp(page, 6);
-    await waitStage(page, 'materials_accepted_or_quarantined');
+    await warpUntilStage(page, 'materials_accepted_or_quarantined');
     await click(page, 'resolve:hold');
     await waitStage(page, 'production');
     await click(page, 'run_production');

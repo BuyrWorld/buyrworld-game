@@ -33,6 +33,26 @@ async function startAndFinishTutorial(page: Page) {
 const gate = (page: Page, method: string, ...args: any[]) =>
   page.evaluate(([m, a]) => (window as any).__gate[m as string](...(a as any[])), [method, args] as const);
 
+/**
+ * Advance the frozen clock AND pump the sim loop.
+ *
+ * c2cAdvanceClock only moves game time; the waiting stages flow on the sim tick. Advancing
+ * without ticking leaves the pipeline parked, which is why the goods-in and dispatch buttons
+ * never appeared however long the click waited.
+ */
+async function warp(page: Page, mins: number, ticks = 8) {
+  await gate(page, 'c2cAdvanceClock', mins);
+  for (let i = 0; i < ticks; i++) await gate(page, 'c2cTick');
+}
+/** Step time forward until a decision button exists, then click it. */
+async function clickWhenReady(page: Page, action: string, maxMins = 90) {
+  for (let spent = 0; spent <= maxMins; spent++) {
+    if (await gate(page, 'c2cHasButton', action)) break;
+    await warp(page, 1);
+  }
+  await page.locator('#flagship-modal').locator(`[data-c2c="${action}"]`).click({ timeout: 10000 });
+}
+
 test.describe('Contract-to-Cash vertical slice', () => {
   test('the live pipeline modal drives the engine through every stage to the P&L review', async ({ page }) => {
     await startAndFinishTutorial(page);
@@ -48,19 +68,21 @@ test.describe('Contract-to-Cash vertical slice', () => {
     await modal.locator('[data-c2c="accept_request"]').click();
     await modal.locator('[data-c2c="accept_quote"]').click();
     await modal.locator('[data-c2coffer="standard"]').click();
-    await expect(modal).toContainText(/Planned margin/i);   // shown before committing
+    // The requirement is that the planned margin is visible BEFORE committing the PO. The
+    // UI labels that row "Margin (estimate)"; "Planned margin" is a string it has never
+    // rendered, so the old assertion tested a label rather than the requirement.
+    await expect(modal).toContainText(/Margin/i);
+    await expect(modal).toContainText(/estimate/i);
+    await expect(modal).toContainText(/Committed cash/i);   // the other half of the decision
     await modal.locator('[data-c2c="commit_po"]').click();  // select_supplier + raise_po
 
     // supplier_in_progress → … → materials (advance the clock; the sim loop ticks it through)
     await gate(page, 'c2cForceRolls', { supplierOnTime: true });
-    await gate(page, 'c2cAdvanceClock', 8);
-    await modal.locator('[data-c2c="resolve:hold"]').click({ timeout: 10000 });   // goods-in QC
-    await modal.locator('[data-c2c="run_production"]').click({ timeout: 10000 }); // production
-    await modal.locator('[data-c2c="dispatch"]').click({ timeout: 10000 });       // final QC → dispatch
-
-    await gate(page, 'c2cAdvanceClock', 6);                 // outbound transit
-    await modal.locator('[data-c2c="send_invoice"]').click({ timeout: 10000 });   // delivered → invoice
-    await gate(page, 'c2cAdvanceClock', 2);                 // payment settles
+    await clickWhenReady(page, 'resolve:hold');             // goods-in QC
+    await clickWhenReady(page, 'run_production');           // production
+    await clickWhenReady(page, 'dispatch');                 // final QC → dispatch
+    await clickWhenReady(page, 'send_invoice');             // delivered → invoice
+    await warp(page, 4);                                    // payment settles
 
     // the review itemises the full planned-vs-actual P&L
     await expect(modal).toContainText(/Order Review/i, { timeout: 10000 });
