@@ -35,16 +35,36 @@ async function start(page: Page) {
 }
 const openShift = (page: Page, reopen = false) => page.evaluate((r) => (window as any).openShiftBriefing(r), reopen);
 
+/**
+ * Set the absence and act on it in ONE evaluate, with no round trip in between.
+ *
+ * save() stamps S.lastSeen = now — that is the point of it, "when we last saw you present" —
+ * and autosave runs every 15 seconds. Setting lastSeen from the test and then opening the
+ * briefing in a second call leaves a window for that autosave to land and reset the absence
+ * to zero, after which the briefing correctly declines to show. That is the whole flake: the
+ * runs that failed reported "away 0 min" rather than the three hours the test had just asked
+ * for. Doing both in one synchronous task closes the window.
+ */
+const shiftAfter = (page: Page, msAgo: number, reopen = false) =>
+  page.evaluate(([ms, r]) => {
+    (window as any).__gate.uiSetLastSeen(ms);
+    (window as any).openShiftBriefing(r);
+  }, [msAgo, reopen] as const);
+const previewAfter = (page: Page, msAgo: number) =>
+  page.evaluate((ms) => {
+    (window as any).__gate.uiSetLastSeen(ms);
+    return (window as any).__gate.uiShiftPreview();
+  }, msAgo);
+
 test.describe('Back on Shift briefing', () => {
   test('a returning player sees the briefing with the recommended action focused', async ({ page }) => {
     await start(page);
     await gate(page, 'uiSetMethod', 'gamepad');           // controller player
-    await gate(page, 'uiSetLastSeen', 3 * 3600 * 1000);   // returned after 3 hours
-    const prev = await gate(page, 'uiShiftPreview');
+    const prev = await previewAfter(page, 3 * 3600 * 1000);   // returned after 3 hours
     expect(prev.show).toBe(true);
     expect(prev.recommended).toBeTruthy();
 
-    await openShift(page);
+    await shiftAfter(page, 3 * 3600 * 1000);   // re-assert the absence as we open it
     await expect(page.locator('#shift-modal')).toBeVisible({ timeout: 8000 });
     // controller focus begins on the recommended action ([data-primary])
     const primary = page.locator('#shift-modal [data-primary]');
@@ -75,24 +95,20 @@ test.describe('Back on Shift briefing', () => {
   test('"don\'t show for short breaks" is respected', async ({ page }) => {
     await start(page);
     // turn the preference on via the briefing itself
-    await gate(page, 'uiSetLastSeen', 3 * 3600 * 1000);
-    await openShift(page);
+    await shiftAfter(page, 3 * 3600 * 1000);
     await expect(page.locator('#shift-modal')).toBeVisible({ timeout: 8000 });
     await page.evaluate(() => (document.querySelector('#shift-modal [data-shift="skipshort"]') as HTMLElement)?.click());
     await expect(page.locator('#shift-modal')).toHaveCount(0);
     expect(await gate(page, 'uiShiftSkipShort')).toBe(true);
 
     // now a SHORT absence no longer auto-shows, but a long one still does
-    await gate(page, 'uiSetLastSeen', 6 * 60 * 1000);     // 6 min = short
-    expect((await gate(page, 'uiShiftPreview')).show).toBe(false);
-    await gate(page, 'uiSetLastSeen', 4 * 3600 * 1000);   // 4 hr = long
-    expect((await gate(page, 'uiShiftPreview')).show).toBe(true);
+    expect((await previewAfter(page, 6 * 60 * 1000)).show).toBe(false);    // 6 min = short
+    expect((await previewAfter(page, 4 * 3600 * 1000)).show).toBe(true);   // 4 hr = long
   });
 
   test('the briefing is never manipulative (no loss-aversion or streak language)', async ({ page }) => {
     await start(page);
-    await gate(page, 'uiSetLastSeen', 5 * 3600 * 1000);
-    await openShift(page);
+    await shiftAfter(page, 5 * 3600 * 1000);
     await expect(page.locator('#shift-modal')).toBeVisible({ timeout: 8000 });
     const txt = await page.locator('#shift-modal').innerText();
     expect(txt).not.toMatch(/penalty|you lost|don't lose|streak|failed you|hurry|last chance/i);
