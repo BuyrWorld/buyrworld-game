@@ -13,7 +13,7 @@ import {
 } from '../src/player/characterCreator/characterPack.ts';
 import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
 import { appearanceKey } from '../src/player/characterCreator/layeredRenderer.ts';
-import { drawPixelCharacter, missingShapes } from '../src/player/characterCreator/pixelCharacter.ts';
+import { drawPixelCharacter, missingShapes, buildFor } from '../src/player/characterCreator/pixelCharacter.ts';
 import manifest from '../src/data/characterCreator/manifest.json';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -402,7 +402,27 @@ describe('Character pack — render model', () => {
     expect(labelFor('hat_flat_cap')).toBe('Flat Cap');
     expect(labelFor('hair_asymmetric_sweep')).toBe('Asymmetric Sweep');
     expect(labelFor('acc_hoop_earrings')).toBe('Hoop Earrings');
-    expect(labelFor('body_broad_deep_a')).toBe('Broad Deep A');
+  });
+
+  it('body types are named for the player, not for the pack', () => {
+    // Derived labels describe the ART — "Broad Deep A" is an asset code, not a choice.
+    expect(labelFor('body_slim_b')).toBe('Underweight');
+    expect(labelFor('body_average_a')).toBe('Average');
+    expect(labelFor('body_broad_deep_a')).toBe('Chunky');
+  });
+
+  it('offers exactly three body types, and they are visibly different', () => {
+    const offered = offeredIds('body');
+    expect(offered).toEqual(['body_average_a', 'body_slim_b', 'body_broad_deep_a']);
+    // Distinct builds, not near-duplicates: each is at least 2 units apart in half-width.
+    const widths = offered.map(id => buildFor(id).torso).sort((a, b) => a - b);
+    for (let i = 1; i < widths.length; i++)
+      expect(widths[i] - widths[i - 1], `builds ${widths} must be clearly different`).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a preset wearing a non-offered body still renders it', () => {
+    // Withheld is not banned: buildFor must still know every body the pack ships.
+    for (const id of PACK_IDS.body) expect(buildFor(id).torso).toBeGreaterThan(0);
   });
 });
 

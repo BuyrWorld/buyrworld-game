@@ -35,15 +35,18 @@ const FIXED: Partial<Record<Role, string>> = {
 // Only the torso half-width and leg spread change; the head stays constant so
 // hats and hair never need per-body variants.
 // ---------------------------------------------------------------------------
+// The three OFFERED builds are spread wide enough to be unmistakable — Underweight 5,
+// Average 7, Chunky 10 half-widths. The rest stay mapped because presets and old saves may
+// still wear them; they simply are not offered.
 const BODY_BUILD: Record<string, { torso: number; leg: number }> = {
-  body_slim_b:       { torso: 6, leg: 3 },
-  body_average_a:    { torso: 7, leg: 4 },
+  body_slim_b:       { torso: 5, leg: 3 },     // Underweight
+  body_average_a:    { torso: 7, leg: 4 },     // Average
+  body_broad_deep_a: { torso: 10, leg: 6 },    // Chunky
   body_average_b:    { torso: 7, leg: 4 },
   body_athletic_a:   { torso: 8, leg: 4 },
   body_athletic_b:   { torso: 7, leg: 4 },
   body_broad_a:      { torso: 9, leg: 5 },
   body_broad_b:      { torso: 9, leg: 5 },
-  body_broad_deep_a: { torso: 10, leg: 5 },
 };
 const DEFAULT_BUILD = { torso: 7, leg: 4 };
 export function buildFor(body: string) { return BODY_BUILD[body] || DEFAULT_BUILD; }
@@ -83,13 +86,19 @@ export const FACIAL_SHAPES: Record<string, Rect[]> = {
   // and the chin on -7. Anything at x=5 is off the side of the face — which is where the
   // full beard, chinstrap and long beard used to put their right edge — and a moustache
   // belongs on row -9, immediately above the mouth, not up at -10 under the eyes.
+  // A beard must be ONE connected shape: sides running down the cheeks that MEET a jaw band
+  // spanning the full width of the face. The sides sat at x=-5 and x=4 while the band spanned
+  // only -4..3, so the two never touched and rendered as detached sideburns with a separate
+  // smudge on the chin. Every band below is the full -5..4 for that reason.
   face_moustache: [[-2, -9, 5, 1, 'hair']],
-  face_goatee: [[-1, -8, 3, 2, 'hair'], [-2, -9, 4, 1, 'hair']],
-  face_short_beard: [[-5, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -9, 5, 1, 'hair']],
-  face_full_beard: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-4, -7, 8, 2, 'hair'], [-2, -9, 5, 1, 'hair']],
-  face_boxed_beard: [[-5, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-3, -7, 7, 1, 'hair'], [-2, -9, 5, 1, 'hair'], [-4, -8, 1, 1, 'hair'], [3, -8, 1, 1, 'hair']],
-  face_chinstrap: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-4, -7, 8, 1, 'hair']],
-  face_long_beard: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-4, -7, 8, 2, 'hair'], [-2, -5, 5, 3, 'hair'], [-2, -9, 5, 1, 'hair']],
+  // Moustache above the mouth, chin patch below it — filling row -8 as well swallowed the
+  // mouth and left a featureless dark block.
+  face_goatee: [[-2, -9, 5, 1, 'hair'], [-2, -7, 5, 2, 'hair']],
+  face_short_beard: [[-5, -9, 1, 2, 'hair'], [4, -9, 1, 2, 'hair'], [-5, -7, 10, 1, 'hair'], [-2, -9, 5, 1, 'hair']],
+  face_full_beard: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-5, -7, 10, 2, 'hair'], [-2, -9, 5, 1, 'hair']],
+  face_boxed_beard: [[-5, -10, 1, 3, 'hair'], [4, -10, 1, 3, 'hair'], [-5, -7, 10, 2, 'hair'], [-2, -9, 5, 1, 'hair']],
+  face_chinstrap: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-5, -7, 10, 1, 'hair']],
+  face_long_beard: [[-5, -11, 1, 4, 'hair'], [4, -11, 1, 4, 'hair'], [-5, -7, 10, 2, 'hair'], [-3, -5, 7, 2, 'hair'], [-2, -9, 5, 1, 'hair']],
   face_freckles: [[-3, -11, 1, 1, 'shade'], [-1, -10, 1, 1, 'shade'], [2, -11, 1, 1, 'shade'], [3, -10, 1, 1, 'shade']],
   face_cheek_scar: [[3, -12, 1, 3, 'shade']],
   face_brow_scar: [[-4, -14, 1, 3, 'shade']],
@@ -444,6 +453,27 @@ export function paintTopDetail(
 /** Local-unit bounds of the whole character, used to frame previews and thumbnails. */
 export const PIXEL_BOUNDS = { top: -25, bottom: 11, halfWidth: 13 };
 export const PIXEL_HEAD = { top: -25, bottom: -4 };
+/**
+ * Just the head, for the name badge. PIXEL_HEAD runs to -4, which takes in the neck and the
+ * tops of the shoulders — fine for a picker cell, but on a 26x34 badge that shrinks the face
+ * to almost nothing. Stops at the chin instead, while still clearing the tallest hair.
+ */
+export const PIXEL_FACE = { top: -25, bottom: -5 };   // -5 leaves the chin and a beard room
+
+/** Head-and-hair only, scaled to fill a small box — the "my name is" badge. */
+export function drawPixelFace(
+  ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2,
+  x: number, y: number, width: number, height: number,
+): void {
+  const scale = Math.min(width / 12, height / (PIXEL_FACE.bottom - PIXEL_FACE.top));
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(Math.round(x + width / 2), Math.round(y + height / 2));
+  ctx.scale(scale, scale);
+  ctx.translate(0, -(PIXEL_FACE.top + PIXEL_FACE.bottom) / 2);
+  drawPixelCharacter(ctx, appearance);
+  ctx.restore();
+}
 
 /**
  * Draw into a context with the feet at (feetX, feetY) and the character `height`

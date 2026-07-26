@@ -21,7 +21,7 @@ import { DEFAULT_APPEARANCE_V2, PACK_IDS, PALETTES, PRESETS, COLOR_FIELDS, OPTIO
   applyPreset, randomAppearanceV2, resolveCompatibility, availableOptions, labelFor, colorHex,
   type CharacterAppearanceV2, type LayerCategory } from './player/characterCreator/characterPack.ts';
 import { LayeredCharacterRenderer, appearanceKey } from './player/characterCreator/layeredRenderer.ts';
-import { drawPixelCharacterFramed, pixelCharacterThumb, paintHeadLayers, paintTopDetail }
+import { drawPixelCharacterFramed, drawPixelFace, pixelCharacterThumb, paintHeadLayers, paintTopDetail }
   from './player/characterCreator/pixelCharacter.ts';
 import { loadAppearance, migrateLegacyAppearance } from './player/characterCreator/migration.ts';
 import { VILLAGERS } from './data/villagers.ts';
@@ -3769,8 +3769,10 @@ function villageClick(e){
   if (!cv) return;
   if (_arrival.active){ _skipArrival(); return; }   // tap to skip the drop-off cinematic
   const rect = cv.getBoundingClientRect();
-  const wx = (e.clientX-rect.left)*(cv.width/rect.width) + CAM.x;
-  const wy = (e.clientY-rect.top)*(cv.height/rect.height) + CAM.y;
+  // Map through the LOGICAL view size, not the backing store: the backing now tracks the
+  // display resolution, so cv.width would hand back device pixels instead of world units.
+  const wx = (e.clientX-rect.left)*(VIEW_W/rect.width) + CAM.x;
+  const wy = (e.clientY-rect.top)*(VIEW_H/rect.height) + CAM.y;
   _villageTapAt(wx, wy);
 }
 // The pointer/touch interaction contract, in world coordinates (so it's testable
@@ -7077,10 +7079,35 @@ function _drawArrival(ctx, t){
   ctx.fillStyle="#eaf0f8"; ctx.font="700 8px 'IBM Plex Mono',monospace"; ctx.textAlign="center";
   ctx.fillText("press any key to skip ▸", hx, hy+1); ctx.textAlign="left";
 }
+/**
+ * Size a procedural world canvas to the pixels it will REALLY occupy, and return the exact
+ * scale to draw at.
+ *
+ * The village backed itself with VIEW_W × round(devicePixelRatio) — 576 or 1152 px wide —
+ * and then let CSS stretch that across the panel. Measured on a 1440-wide window that is a
+ * 1.872× upscale at both DPR 1 and DPR 2, and a fractional upscale of a pixel buffer cannot
+ * be sharp: `image-rendering: pixelated` duplicates some source pixels and not others, so
+ * edges wobble and nothing sits on the grid. That is the blur.
+ *
+ * The world is drawn procedurally — fillRect and paths, barely a drawImage in it — so it can
+ * simply be rasterised at the display's own resolution and never resampled at all. The scale
+ * becomes fractional, which is fine for shapes and is what makes it crisp. Capped so a 4K
+ * panel cannot balloon the per-frame fill cost.
+ */
+const WORLD_MAX_BACKING_W = 2304;                        // 576 × 4
+function _fitWorldCanvas(cv: HTMLCanvasElement, logicalW: number, logicalH: number): number {
+  const rect = cv.getBoundingClientRect();
+  if (!rect.width) return pixelScale();                  // not laid out yet
+  const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+  const ratio = Math.min(WORLD_MAX_BACKING_W, Math.round(rect.width * dpr)) / logicalW;
+  const w = Math.round(logicalW * ratio), h = Math.round(logicalH * ratio);
+  if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }   // resets ctx state
+  return ratio;
+}
 function drawVillage(t){
   const cv = document.getElementById("village");
   if (!cv || S.tab!=="village") return;
-  const ratio = pixelScale();
+  const ratio = _fitWorldCanvas(cv as HTMLCanvasElement, VIEW_W, VIEW_H);
   const ctx = cv.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -10878,8 +10905,10 @@ function villageHover(e: any){
   if (e.pointerType && e.pointerType !== 'mouse'){ HOVER_ID = null; return; }
   const cv = document.getElementById("village"); if (!cv) return;
   const rect = cv.getBoundingClientRect();
-  const wx = (e.clientX-rect.left)*(cv.width/rect.width) + CAM.x;
-  const wy = (e.clientY-rect.top)*(cv.height/rect.height) + CAM.y;
+  // Map through the LOGICAL view size, not the backing store: the backing now tracks the
+  // display resolution, so cv.width would hand back device pixels instead of world units.
+  const wx = (e.clientX-rect.left)*(VIEW_W/rect.width) + CAM.x;
+  const wy = (e.clientY-rect.top)*(VIEW_H/rect.height) + CAM.y;
   const t = ixHitTest(wx, wy, buildVillageTargets());
   HOVER_ID = t ? t.id : null;
   cv.style.cursor = t ? 'pointer' : '';
@@ -17132,7 +17161,7 @@ function drawCharPreview(canvasId: string){
   const _v2 = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : null;
   if (_v2){
     ctx.fillStyle="#141122"; ctx.fillRect(0,0,W2,H2);
-    drawPixelCharacterFramed(ctx, _v2, 0, 0, W2, H2, true);
+    drawPixelFace(ctx, _v2, 0, 0, W2, H2);
     return;
   }
   ctx.fillStyle="#9fd6a8"; ctx.fillRect(0,0,W2,H2);

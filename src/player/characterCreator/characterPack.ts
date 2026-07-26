@@ -102,6 +102,9 @@ export const BANNED_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
  * individual picker and the randomiser skip them. Restoring one is a one-line deletion.
  */
 export const WITHHELD_IDS: Partial<Record<LayerCategory, readonly string[]>> = {
+  // Three builds, not eight. The other five are near-duplicates at this scale — "Average A"
+  // and "Average B" are not a choice — and presets that already wear one still render it.
+  body: ['body_average_b', 'body_athletic_a', 'body_athletic_b', 'body_broad_a', 'body_broad_b'],
   hair: ['hair_textured_quiff', 'hair_undercut', 'hair_shoulder_straight', 'hair_tight_curls',
     'hair_locs', 'hair_ponytail', 'hair_mohawk', 'hair_asymmetric_sweep'],
   facial: ['face_boxed_beard', 'face_chinstrap', 'face_long_beard', 'face_cheek_scar',
@@ -276,7 +279,21 @@ export function resolveCompatibility(
 }
 
 /** Human label for an asset ID: `hat_flat_cap` → `Flat Cap`. */
+/**
+ * Names that read as body types rather than as pack asset codes.
+ *
+ * The pack ships eight bodies whose derived labels — "Average A", "Average B", "Athletic A",
+ * "Athletic B" — describe the ART, not a choice a player can meaningfully make; several are
+ * indistinguishable at this scale. Three clearly different builds, plainly named, is the
+ * whole decision.
+ */
+const LABEL_OVERRIDES: Record<string, string> = {
+  body_slim_b: 'Underweight',
+  body_average_a: 'Average',
+  body_broad_deep_a: 'Chunky',
+};
 export function labelFor(id: string): string {
+  if (LABEL_OVERRIDES[id]) return LABEL_OVERRIDES[id];
   return id
     .replace(/^(body|hair|top|bottom|shoes|outer|hat|acc|face)_/, '')
     .split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
