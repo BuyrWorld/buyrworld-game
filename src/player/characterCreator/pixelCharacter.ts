@@ -460,6 +460,7 @@ export const PIXEL_HEAD = { top: -25, bottom: -4 };
  */
 export const PIXEL_FACE = { top: -25, bottom: -5 };   // -5 leaves the chin and a beard room
 
+
 /** Head-and-hair only, scaled to fill a small box — the "my name is" badge. */
 export function drawPixelFace(
   ctx: CanvasRenderingContext2D, appearance: CharacterAppearanceV2,

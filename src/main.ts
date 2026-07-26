@@ -7094,12 +7094,49 @@ function _drawArrival(ctx, t){
  * becomes fractional, which is fine for shapes and is what makes it crisp. Capped so a 4K
  * panel cannot balloon the per-frame fill cost.
  */
-const WORLD_MAX_BACKING_W = 2304;                        // 576 × 4
+const WORLD_MAX_BACKING_W = 4096;                        // native through 4K; 576 × ~7.1
+/**
+ * Resolution is ADAPTIVE, because a fixed cap is wrong in both directions: too low and a 4K
+ * panel is needlessly soft, too high and a weak machine crawls. The village is fill-rate
+ * bound — measured here, frame cost tracks backing pixels almost exactly, 0.83Mpx to 4.89Mpx
+ * taking 30fps to 8.6fps under software rasterisation — so the only safe way to render at
+ * native resolution is to give it up when it does not fit the frame budget.
+ *
+ * Native by default; step down toward half resolution while the draw overruns, and back up
+ * once there is comfortable headroom. The gap between those thresholds is deliberate, so a
+ * machine sitting near the budget settles instead of oscillating every frame.
+ */
+// A whole 60fps frame spent on the world alone. Deliberately generous: this is a safety
+// valve for hardware that genuinely cannot cope, NOT a quality dial. It could not be
+// calibrated here — the test harness has no GPU (ANGLE reports SwiftShader, Chromium's CPU
+// rasteriser), where even the old 0.83Mpx canvas managed only 30fps — so the threshold is
+// set where a real GPU will never reach it and a struggling machine still gets rescued.
+const WORLD_BUDGET_MS = 16;
+// Floor. Below a quarter of native the world is softer than the old fixed behaviour, but a
+// machine that cannot hold the budget at 0.25 is better off soft than stuttering. The ratio
+// clamp in _fitWorldCanvas still refuses to go under the logical 576px either way.
+const WORLD_MIN_SCALE = 0.25;
+let _worldScale = 1;                                     // share of native resolution in use
+let _worldCost = 0;                                      // EMA of the village draw, ms
+let _worldSamples = 0;
+function _tuneWorldScale(ms: number){
+  // The first frames include layout, font and first-paint work that says nothing about the
+  // steady-state cost; reacting to them would drop resolution before the world has settled.
+  if (++_worldSamples < 30) return;
+  _worldCost = _worldCost ? _worldCost * 0.88 + ms * 0.12 : ms;
+  if (_worldCost > WORLD_BUDGET_MS && _worldScale > WORLD_MIN_SCALE){
+    _worldScale = Math.max(WORLD_MIN_SCALE, _worldScale - 0.125); _worldCost = 0;   // reset: cost changes with it
+  } else if (_worldCost < WORLD_BUDGET_MS * 0.5 && _worldScale < 1){
+    _worldScale = Math.min(1, _worldScale + 0.125); _worldCost = 0;
+  }
+}
 function _fitWorldCanvas(cv: HTMLCanvasElement, logicalW: number, logicalH: number): number {
   const rect = cv.getBoundingClientRect();
   if (!rect.width) return pixelScale();                  // not laid out yet
   const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
-  const ratio = Math.min(WORLD_MAX_BACKING_W, Math.round(rect.width * dpr)) / logicalW;
+  const target = Math.round(rect.width * dpr * _worldScale);
+  // Never below the logical size — that would lose detail the world genuinely has.
+  const ratio = Math.max(1, Math.min(WORLD_MAX_BACKING_W, target) / logicalW);
   const w = Math.round(logicalW * ratio), h = Math.round(logicalH * ratio);
   if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }   // resets ctx state
   return ratio;
@@ -7107,7 +7144,11 @@ function _fitWorldCanvas(cv: HTMLCanvasElement, logicalW: number, logicalH: numb
 function drawVillage(t){
   const cv = document.getElementById("village");
   if (!cv || S.tab!=="village") return;
-  const ratio = _fitWorldCanvas(cv as HTMLCanvasElement, VIEW_W, VIEW_H);
+  const _t0 = performance.now();
+  try { _drawVillageAt(cv as HTMLCanvasElement, t); } finally { _tuneWorldScale(performance.now() - _t0); }
+}
+function _drawVillageAt(cv: HTMLCanvasElement, t){
+  const ratio = _fitWorldCanvas(cv, VIEW_W, VIEW_H);
   const ctx = cv.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -19989,6 +20030,14 @@ if (import.meta.env.DEV) {
     },
     // Settings: open, read a segmented control's aria-pressed state, toggle it.
     uiOpenSettings(){ try{ openSettings(); }catch(e){} return { open:!!document.getElementById('settings-modal') }; },
+    // World render resolution + what it is costing. `scale` is the share of native in use:
+    // 1 means the village is rendering at the display's own resolution. Without this the
+    // adaptive backoff is invisible, and a soft-looking world is impossible to explain.
+    worldPerf(){
+      const cv = document.getElementById('village') as HTMLCanvasElement | null;
+      return { scale: _worldScale, costMs: +_worldCost.toFixed(2), budgetMs: WORLD_BUDGET_MS,
+        backing: cv ? `${cv.width}x${cv.height}` : null };
+    },
     uiSegState(act:string){ const btns=Array.from(document.querySelectorAll(`#settings-modal [data-set^="${act}:"]`)) as HTMLElement[]; return btns.map(b=>({ v:b.dataset.set!.split(':')[1], pressed:b.getAttribute('aria-pressed') })); },
     uiCottageEnter(){ const o=V_OBJECTS.find((x:any)=>x.id==='player_home'); if(o) interactObj(o); return { tab:S.tab }; },
     // ---- Character Creator Pack v1 probes ---------------------------------
