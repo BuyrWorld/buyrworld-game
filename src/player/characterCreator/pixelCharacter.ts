@@ -20,7 +20,7 @@ import { colorHex, PACK_IDS, type CharacterAppearanceV2 } from './characterPack.
 /** Which colour a rect takes. Resolved per-appearance at draw time. */
 export type Role =
   | 'skin' | 'hair' | 'top' | 'bottom' | 'outer' | 'shoe' | 'hat'
-  | 'dark' | 'metal' | 'white' | 'lip' | 'blush' | 'shade' | 'light';
+  | 'dark' | 'metal' | 'white' | 'lip' | 'blush' | 'shade' | 'light' | 'bshade' | 'blight';
 
 /** x, y, width, height, role. Coordinates are in drawPerson's local units. */
 export type Rect = readonly [number, number, number, number, Role];
@@ -168,23 +168,31 @@ export const TOP_SHAPES: Record<string, {
 // Bottoms. Trousers draw two legs; skirts and shorts replace them with a block.
 // `legLength` is where the garment ends so shoes can sit under it.
 // ---------------------------------------------------------------------------
-export const BOTTOM_SHAPES: Record<string, { skirt?: Rect[]; legLength: number; flare?: number }> = {
-  bottom_straight_jeans: { legLength: 8 },
-  bottom_slim_trousers: { legLength: 8, flare: -1 },
-  bottom_relaxed_chinos: { legLength: 8, flare: 1 },
-  bottom_cargo_trousers: { legLength: 8, flare: 1 },
-  bottom_joggers: { legLength: 7, flare: 1 },
-  bottom_work_trousers: { legLength: 8, flare: 1 },
-  bottom_formal_trousers: { legLength: 8 },
-  bottom_casual_shorts: { legLength: 4 },
+// `detail` is what separates one pair of trousers from another. Flare and length alone gave
+// five indistinguishable cells — a leg is four pixels wide, so a one-pixel difference in flare
+// is not a choice anyone can see. Pockets, cuffs and a crease are.
+//
+// Detail rects are in LEG-LOCAL space and painted once per leg, mirrored, because the leg
+// width follows the build (3px on Underweight, 6px on Chunky) and a fixed x would miss the
+// leg entirely on the narrow ones. x >= 0 counts columns in from the leg's INNER edge;
+// x < 0 places the rect against the OUTER edge, with -1 flush to it. y stays in world units.
+export const BOTTOM_SHAPES: Record<string, { skirt?: Rect[]; legLength: number; flare?: number; detail?: Rect[] }> = {
+  bottom_straight_jeans: { legLength: 8, detail: [[-1, 2, 1, 6, 'bshade']] },              // side seam
+  bottom_slim_trousers: { legLength: 8, flare: -1 },                                      // plain and narrow
+  bottom_relaxed_chinos: { legLength: 8, flare: 1, detail: [[-1, 3, 2, 1, 'bshade']] },    // slash pocket
+  bottom_cargo_trousers: { legLength: 8, flare: 1, detail: [[-1, 5, 2, 3, 'bshade']] },    // thigh pocket
+  bottom_joggers: { legLength: 7, flare: 1, detail: [[0, 7, 9, 2, 'bshade']] },            // elasticated cuff
+  bottom_work_trousers: { legLength: 8, flare: 1, detail: [[0, 5, 9, 1, 'blight'], [0, 7, 9, 1, 'blight']] },  // hi-vis bands
+  bottom_formal_trousers: { legLength: 8, detail: [[1, 2, 1, 8, 'blight']] },              // pressed crease
+  bottom_casual_shorts: { legLength: 4, detail: [[0, 5, 9, 1, 'bshade']] },                // turn-up hem
   bottom_denim_shorts: { legLength: 3 },
-  bottom_athletic_shorts: { legLength: 3, flare: 1 },
+  bottom_athletic_shorts: { legLength: 3, flare: 1, detail: [[-1, 2, 1, 3, 'blight']] },   // side stripe
   bottom_midi_skirt: { skirt: [[-7, 2, 14, 7, 'bottom']], legLength: 0 },
-  bottom_pleated_skirt: { skirt: [[-7, 2, 14, 6, 'bottom'], [-2, 2, 1, 6, 'shade'], [2, 2, 1, 6, 'shade']], legLength: 0 },
+  bottom_pleated_skirt: { skirt: [[-7, 2, 14, 6, 'bottom'], [-2, 2, 1, 6, 'bshade'], [2, 2, 1, 6, 'bshade']], legLength: 0 },
   bottom_pencil_skirt: { skirt: [[-5, 2, 10, 7, 'bottom']], legLength: 0 },
   bottom_wide_leg: { legLength: 8, flare: 2 },
   bottom_club_leather: { legLength: 8, flare: -1 },
-  bottom_cargo_skirt: { skirt: [[-6, 2, 12, 5, 'bottom'], [-6, 4, 2, 2, 'shade'], [4, 4, 2, 2, 'shade']], legLength: 0 },
+  bottom_cargo_skirt: { skirt: [[-6, 2, 12, 5, 'bottom'], [-6, 4, 2, 2, 'bshade'], [4, 4, 2, 2, 'bshade']], legLength: 0 },
 };
 
 // ---------------------------------------------------------------------------
@@ -270,8 +278,12 @@ function palette(appearance: CharacterAppearanceV2): Record<Role, string> {
     dark: FIXED.dark!, metal: FIXED.metal!, white: FIXED.white!,
     lip: FIXED.lip!, blush: FIXED.blush!,
     // Derived tones, so garment detail reads without needing its own palette entry.
+    // Split by garment: seams and pleats on a blue trouser were coming out red, because
+    // both tones were mixed from the TOP colour whatever they were painted on.
     shade: shift(colorHex('fabric', appearance.topColor), -0.22),
     light: shift(colorHex('fabric', appearance.topColor), 0.18),
+    bshade: shift(colorHex('fabric', appearance.bottomColor), -0.22),
+    blight: shift(colorHex('fabric', appearance.bottomColor), 0.18),
   };
 }
 
@@ -289,6 +301,26 @@ function paint(ctx: CanvasRenderingContext2D, rects: readonly Rect[], colours: R
   for (const [x, y, w, h, role] of rects) {
     ctx.fillStyle = colours[role] || colours.skin;
     ctx.fillRect(x, y, w, h);
+  }
+}
+
+/**
+ * Paints a bottom's `detail` rects onto both legs, mirrored. See BOTTOM_SHAPES for the
+ * local coordinate rule. `legW` is the drawn leg width and `legH` its length; both clamp
+ * the detail so a wide band on a narrow build cannot spill off the leg or past the hem.
+ */
+function paintLegDetail(
+  ctx: CanvasRenderingContext2D, rects: readonly Rect[],
+  colours: Record<Role, string>, legW: number, legH: number,
+): void {
+  for (const [x, y, w, h, role] of rects) {
+    const rw = Math.min(w, legW);
+    const inner = x >= 0 ? Math.min(x, legW - rw) : legW + x + 1 - rw;
+    const rh = Math.min(h, 2 + legH - y);
+    if (rw <= 0 || rh <= 0) continue;
+    ctx.fillStyle = colours[role] || colours.skin;
+    ctx.fillRect(1 + inner, y, rw, rh);                    // right leg
+    ctx.fillRect(-1 - inner - rw, y, rw, rh);              // left leg, mirrored
   }
 }
 
@@ -333,6 +365,7 @@ export function drawPixelCharacter(
     ctx.fillStyle = c.bottom;
     ctx.fillRect(-L - 1 - flare, 2, L + flare, bottom.legLength + legSwing * 0.4);
     ctx.fillRect(1, 2, L + flare, bottom.legLength - legSwing * 0.4);
+    if (bottom.detail) paintLegDetail(ctx, bottom.detail, c, L + flare, bottom.legLength);
   }
 
   // ---- shoes --------------------------------------------------------------
@@ -476,7 +509,7 @@ export const PIXEL_LEGS = { top: -1, bottom: 12, halfWidth: 8 };
  */
 export function thumbBandFor(category: string): { top: number; bottom: number; halfWidth?: number } {
   if (category === 'hair' || category === 'facial' || category === 'headwear' || category === 'accessory') return PIXEL_HEAD;
-  if (category === 'shoes') return PIXEL_LEGS;
+  if (category === 'shoes' || category === 'bottom') return PIXEL_LEGS;
   return PIXEL_BOUNDS;
 }
 

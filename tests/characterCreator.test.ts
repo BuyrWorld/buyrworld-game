@@ -13,7 +13,7 @@ import {
 } from '../src/player/characterCreator/characterPack.ts';
 import { migrateLegacyAppearance, loadAppearance, nearestColorId } from '../src/player/characterCreator/migration.ts';
 import { appearanceKey } from '../src/player/characterCreator/layeredRenderer.ts';
-import { drawPixelCharacter, missingShapes, buildFor } from '../src/player/characterCreator/pixelCharacter.ts';
+import { drawPixelCharacter, missingShapes, buildFor, BOTTOM_SHAPES } from '../src/player/characterCreator/pixelCharacter.ts';
 import manifest from '../src/data/characterCreator/manifest.json';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -423,6 +423,22 @@ describe('Character pack — render model', () => {
   it('a preset wearing a non-offered body still renders it', () => {
     // Withheld is not banned: buildFor must still know every body the pack ships.
     for (const id of PACK_IDS.body) expect(buildFor(id).torso).toBeGreaterThan(0);
+  });
+
+  it('no two offered bottoms draw the same picture', () => {
+    // Five of the eight cells used to be indistinguishable: they differed only by a flare of
+    // one pixel on a four-pixel leg, which nobody can see. A bottom now has to differ in
+    // length, silhouette or detail from every other offered bottom.
+    const sig = (id: string) => {
+      const b = BOTTOM_SHAPES[id];
+      return JSON.stringify([b.legLength, b.flare || 0, b.skirt || null, b.detail || null]);
+    };
+    const seen = new Map<string, string>();
+    for (const id of offeredIds('bottom')) {
+      const s = sig(id);
+      expect(seen.get(s), `${id} looks identical to ${seen.get(s)}`).toBeUndefined();
+      seen.set(s, id);
+    }
   });
 });
 
