@@ -17201,7 +17201,10 @@ function drawCharPreview(canvasId: string){
   // which is why the badge kept showing a face the player had never chosen.
   const _v2 = (S.appearanceV2 && S.appearanceV2.version === 2) ? S.appearanceV2 : null;
   if (_v2){
-    ctx.fillStyle="#141122"; ctx.fillRect(0,0,W2,H2);
+    // White, like the "HELLO my name is" badge it sits on. The near-black backdrop it used
+    // to have swallowed dark hair entirely — the commonest hair colours simply vanished
+    // against it, leaving a floating face.
+    ctx.fillStyle="#f4f2fa"; ctx.fillRect(0,0,W2,H2);
     drawPixelFace(ctx, _v2, 0, 0, W2, H2);
     return;
   }

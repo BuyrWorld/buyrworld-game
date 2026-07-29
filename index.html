@@ -585,7 +585,15 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
  * inside the ~406 the row gets at an 820px viewport. The old 380 needed 462 and overflowed,
  * which is what put "Back" on top of "Randomise". Smaller screens are handled by the media
  * query below. */
-#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16); width:284px; height:316px; }
+/* Height tracks the VIEWPORT, not the panel. .cc-body stretches its columns to the row
+   height, which the options panel decides, so a stage taller than that silently overflows —
+   and the Randomise and Reset buttons ended up underneath #wiz-nav, where they could not be
+   clicked at all. At 1366x768, a very ordinary laptop, they were simply dead.
+   Sizing off 100vh fixes that without reintroducing per-frame jitter: it changes only when
+   the window is resized, never as the panel's thumbnails load. The 493px subtrahend is the
+   chrome above and below the stage at these sizes; the clamp keeps it sane at the extremes. */
+#title-preview{ display:block; border:1px solid var(--edge); border-radius:10px; background:linear-gradient(180deg,#161326,#0d0b16);
+  width:284px; height:clamp(180px, calc(100vh - 493px), 316px); }
 .cc-pv-name{ font-family:'Press Start 2P',monospace; font-size:14px; color:var(--text); letter-spacing:1px; text-align:center; word-break:break-word; max-width:230px; }
 .cc-tools{ display:flex; gap:8px; }
 .cc-tool{ background:var(--panel2); border:1px solid var(--edge); color:var(--dim); font-family:'IBM Plex Mono',monospace; font-size:11px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:all .12s; }
@@ -698,7 +706,10 @@ body.title-open{ overflow:hidden; }   /* no page scrollbar behind the creator */
 @media (max-height:760px){
   #title .box.cc-box{ padding:12px 18px 14px; gap:7px; }
   .cc-body{ min-height:0; }
-  #title-preview{ width:244px; height:325px; } .cc-stage{ flex-basis:252px; }
+  /* Width only — the height comes from the 100vh clamp above. Pinning it to 325px here made
+     the SHORT viewports the worst case: at 1280x720 the stage overflowed by 78px and buried
+     the Randomise and Reset buttons under the footer nav. */
+  #title-preview{ width:244px; } .cc-stage{ flex-basis:252px; }
   /* keep the option grid compact when vertical room is tight (720p) */
   .cc-opt{ min-height:44px; font-size:10px; padding:7px 6px; }
   .cc-swatches{ gap:4px; }
